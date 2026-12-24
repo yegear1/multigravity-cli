@@ -84,6 +84,7 @@ export class FleetState {
 	selectedProfileName = $state<string | null>(null);
 	sidebarOpen = $state(true);
 	sidecarOpen = $state(false);
+	logsOpen = $state(false);
 	inspectorOpen = $state(true);
 	ecoMode = $state(false);
 

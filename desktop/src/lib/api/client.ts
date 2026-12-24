@@ -5,6 +5,8 @@ import type {
 	CreateProfileInput,
 	CreateSessionInput,
 	DeckLayout,
+	DevLogQuery,
+	DevLogQueryResponse,
 	HandoffInput,
 	HubInstance,
 	ProfileInfo,
@@ -346,5 +348,15 @@ export class ApiClient {
 	sessionStreamUrl(id: string): string {
 		const qs = this.token ? `?token=${encodeURIComponent(this.token)}` : '';
 		return `${this.baseUrl}/api/v1/agent/sessions/${encodeURIComponent(id)}/stream${qs}`;
+	}
+
+	async getDevLogs(query: DevLogQuery = {}): Promise<DevLogQueryResponse> {
+		const params = new URLSearchParams();
+		if (query.level) params.set('level', query.level);
+		if (query.source) params.set('source', query.source);
+		if (query.since_id && query.since_id > 0) params.set('since_id', String(query.since_id));
+		if (query.limit && query.limit > 0) params.set('limit', String(query.limit));
+		const qs = params.toString();
+		return this.request<DevLogQueryResponse>(`/api/v1/dev/logs${qs ? `?${qs}` : ''}`);
 	}
 }

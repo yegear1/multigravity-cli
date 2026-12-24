@@ -2,6 +2,7 @@
 	import GitCompare from '@lucide/svelte/icons/git-compare';
 	import PanelRight from '@lucide/svelte/icons/panel-right';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import ScrollText from '@lucide/svelte/icons/scroll-text';
 	import StatusDot from '$lib/components/StatusDot.svelte';
 	import { getFleet } from '$lib/state/fleet.svelte';
 	import type { StageMode } from '$lib/types';
@@ -87,6 +88,18 @@
 		>
 			<GitCompare class="size-3" aria-hidden="true" />
 			<span class="hidden md:inline">Diff</span>
+		</button>
+		<button
+			type="button"
+			onclick={() => (fleet.logsOpen = !fleet.logsOpen)}
+			aria-pressed={fleet.logsOpen}
+			aria-label="Alternar logs"
+			class="flex items-center gap-1 rounded-md px-2 py-1 text-xs {fleet.logsOpen
+				? 'bg-selected text-foreground'
+				: 'text-muted-foreground hover:bg-hover hover:text-foreground'}"
+		>
+			<ScrollText class="size-3" aria-hidden="true" />
+			<span class="hidden md:inline">Logs</span>
 		</button>
 		<button
 			type="button"

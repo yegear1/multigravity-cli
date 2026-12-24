@@ -663,10 +663,35 @@ func (m *TaskManager) Dispatch(opts DispatchOptions) (*Task, error) {
 	// Stream log chunks to disk
 	go m.streamLogsToFile(inst, logPath)
 
-	// Monitor session lifecycle
+	// Monitor session lifecycle against m.tasks[taskID]; return an isolated copy to the caller.
+	m.mu.RLock()
+	retTask := cloneTask(task)
+	m.mu.RUnlock()
 	go m.watchSession(inst, task, taskDir, repoRoot, opts, execDir, taskEnv)
 
-	return task, nil
+	return retTask, nil
+}
+
+func cloneTask(t *Task) *Task {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	if t.Args != nil {
+		cp.Args = make([]string, len(t.Args))
+		copy(cp.Args, t.Args)
+	}
+	if t.Metadata != nil {
+		cp.Metadata = make(map[string]string, len(t.Metadata))
+		for k, v := range t.Metadata {
+			cp.Metadata[k] = v
+		}
+	}
+	if t.EndedAt != nil {
+		ended := *t.EndedAt
+		cp.EndedAt = &ended
+	}
+	return &cp
 }
 
 func (m *TaskManager) streamLogsToFile(inst *agent.SessionInstance, logPath string) {
@@ -886,7 +911,7 @@ func (m *TaskManager) watchSession(inst *agent.SessionInstance, task *Task, task
 			}
 			taskMu.Unlock()
 
-			m.emitEvent("retry", task)
+			m.emitEvent("retry", cloneTask(task))
 
 			// Stream retry session logs to disk
 			go m.streamLogsToFile(nextInst, task.LogPath)
@@ -905,7 +930,7 @@ func (m *TaskManager) watchSession(inst *agent.SessionInstance, task *Task, task
 	}
 	taskMu.Unlock()
 
-	m.emitEvent(string(task.Status), task)
+	m.emitEvent(string(task.Status), cloneTask(task))
 	m.notifyWaiters(task.ID)
 
 	evLevel := "info"
@@ -977,9 +1002,13 @@ func (m *TaskManager) GetTask(repoPath, id string) (*Task, error) {
 
 	m.mu.RLock()
 	t, found := m.tasks[id]
+	var snap *Task
+	if found {
+		snap = cloneTask(t)
+	}
 	m.mu.RUnlock()
 	if found {
-		return t, nil
+		return snap, nil
 	}
 
 	var repoRoot string
@@ -1128,24 +1157,30 @@ func (m *TaskManager) CancelTask(repoPath, id string, force bool) error {
 	}
 
 	m.mu.Lock()
-	task.Status = StatusCancelled
+	live := m.tasks[id]
+	if live == nil {
+		live = task
+		m.tasks[id] = live
+	}
+	live.Status = StatusCancelled
 	ended := time.Now().UTC()
-	task.EndedAt = &ended
-	task.DurationSeconds = ended.Sub(task.StartedAt).Seconds()
+	live.EndedAt = &ended
+	live.DurationSeconds = ended.Sub(live.StartedAt).Seconds()
+	snap := cloneTask(live)
 	m.mu.Unlock()
 
-	repoRoot := task.RepoPath
+	repoRoot := snap.RepoPath
 	taskDir := filepath.Join(getTasksDir(repoRoot), id)
-	_ = saveTaskFile(taskDir, task)
+	_ = saveTaskFile(taskDir, snap)
 
 	taskMu.Lock()
 	if manifest, err := m.loadManifest(repoRoot); err == nil {
-		manifest.Tasks[id] = *task
+		manifest.Tasks[id] = *snap
 		_ = m.saveManifest(repoRoot, manifest)
 	}
 	taskMu.Unlock()
 
-	m.emitEvent("cancelled", task)
+	m.emitEvent("cancelled", snap)
 	m.notifyWaiters(id)
 	return nil
 }
@@ -1313,24 +1348,30 @@ func (m *TaskManager) ApplyTask(repoPath, id string, opts ApplyOptions) (*ApplyR
 
 	// 7. Update task metadata and persist
 	m.mu.Lock()
-	if task.Metadata == nil {
-		task.Metadata = make(map[string]string)
+	live := m.tasks[id]
+	if live == nil {
+		live = task
+		m.tasks[id] = live
 	}
-	task.Metadata["applied"] = "true"
-	task.Metadata["applied_at"] = time.Now().UTC().Format(time.RFC3339)
+	if live.Metadata == nil {
+		live.Metadata = make(map[string]string)
+	}
+	live.Metadata["applied"] = "true"
+	live.Metadata["applied_at"] = time.Now().UTC().Format(time.RFC3339)
+	snap := cloneTask(live)
 	m.mu.Unlock()
 
 	taskDir := filepath.Join(getTasksDir(repoRoot), id)
-	_ = saveTaskFile(taskDir, task)
+	_ = saveTaskFile(taskDir, snap)
 
 	taskMu.Lock()
 	if manifest, err := m.loadManifest(repoRoot); err == nil {
-		manifest.Tasks[id] = *task
+		manifest.Tasks[id] = *snap
 		_ = m.saveManifest(repoRoot, manifest)
 	}
 	taskMu.Unlock()
 
-	m.emitEvent("applied", task)
+	m.emitEvent("applied", snap)
 
 	return &ApplyResult{
 		TaskID:       id,

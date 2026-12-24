@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import DevLogsPanel from '$lib/components/DevLogsPanel.svelte';
 	import RightInspector from '$lib/components/RightInspector.svelte';
 	import SidecarPanel from '$lib/components/SidecarPanel.svelte';
 	import Sidebar from '$lib/components/Sidebar.svelte';
@@ -77,6 +78,10 @@
 
 		{#if !isPopout && fleet.sidecarOpen}
 			<SidecarPanel />
+		{/if}
+
+		{#if !isPopout && fleet.logsOpen}
+			<DevLogsPanel />
 		{/if}
 
 		{#if !isPopout && fleet.inspectorOpen}

@@ -107,6 +107,7 @@ func init() {
 	rootCmd.AddCommand(newExecCmd())
 	rootCmd.AddCommand(newLoginCmd())
 	rootCmd.AddCommand(logsCmd)
+	rootCmd.AddCommand(devLogsCmd)
 	rootCmd.AddCommand(newMCPServerRootCmd())
 	rootCmd.AddCommand(newAgentGuardCmd())
 

@@ -550,6 +550,12 @@ func TestLintTaskWaveDefaultModel(t *testing.T) {
 }
 
 func TestWaveOptionsProbe(t *testing.T) {
+	tempHome := t.TempDir()
+	t.Setenv("MULTIGRAVITY_HOME", tempHome)
+	if err := os.MkdirAll(filepath.Join(tempHome, "probe-prof"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
 	repoDir := setupTestGitRepo(t)
 	taskFile := filepath.Join(repoDir, ".agent", "TASK.md")
 	content := `# TASK.md

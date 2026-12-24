@@ -231,3 +231,39 @@ export interface UIThemeSnapshot {
 	contrast: 'normal' | 'high';
 	solid: boolean;
 }
+
+export type DevLogEntryLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error';
+
+export interface DevLogRecord {
+	id: number;
+	ts_ms: number;
+	level: DevLogEntryLevel;
+	source: string;
+	target: string;
+	message: string;
+	fields?: Record<string, string>;
+}
+
+export interface DevLogCounts {
+	error: number;
+	warn: number;
+	info: number;
+	debug: number;
+	trace: number;
+}
+
+export interface DevLogQuery {
+	level?: string;
+	source?: string;
+	since_id?: number;
+	limit?: number;
+}
+
+export interface DevLogQueryResponse {
+	entries: DevLogRecord[];
+	latest_id: number;
+	buffered: number;
+	capacity: number;
+	dropped: number;
+	totals: DevLogCounts;
+}
