@@ -16,13 +16,26 @@ Do not rename the Go module in this cycle: all imports already use `github.com/y
 
 ---
 
+## Scope & Blast Radius
+
+- **MUTATION BOUNDARY:**
+  - All file mutations (creates, edits, deletes) MUST be contained within this project repository by default.
+  - Editing files in other repositories is prohibited unless the agent first requests and receives **explicit human permission**, clearly explaining what will be done (target repository, affected files, and rationale).
+  - Writing to arbitrary paths outside the project or touching/inspecting host credentials (`~/.ssh`, `~/.aws`, auth tokens, host dotfiles) is strictly forbidden.
+- **FORBIDDEN ACTIONS:**
+  - `[P0]` MUST NOT mutate files in other repositories without explicit human permission explaining target repository, affected files, and planned changes.
+  - `[P0]` MUST NOT touch or inspect host credentials (`~/.ssh`, `~/.aws`, auth tokens, host dotfiles).
+  - `[P0]` MUST NOT push code (`git push` is prohibited without explicit human instruction) or execute destructive Git operations (`git reset --hard`, `git push --force`).
+
+---
+
 ## Priority Ranking & Precedence
 
 Resolve directive conflicts using the strict canonical precedence hierarchy:
 
 | Priority | Tier | Rules & Invariants |
 | :---: | :--- | :--- |
-| **`[P0]`** | **Security & Blast Radius** | Zero credential exposure, prohibit destructive git operations (`--force`, `reset --hard`) and destructive docker data actions. |
+| **`[P0]`** | **Security & Blast Radius** | Mutation containment, zero host credential inspection, zero credential exposure, prohibit destructive git operations (`--force`, `reset --hard`) and destructive docker data actions. |
 | **`[P1]`** | **Payload Invariants & Automated Contracts** | Single ADR diary (`docs/adr/decisions.md`), `NOTES.md` heading ban, schema contracts, strict typing (zero unchecked `any`). |
 | **`[P2]`** | **Architecture & Test Harness** | Domain logic separation, canonical test command pass, consultative dependencies. |
 | **`[P3]`** | **Style & Documentation** | Conventional Commits, Technical English for agent directives and commits. |

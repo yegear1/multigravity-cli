@@ -4,7 +4,7 @@
 >
 > ⚠️ **Mandatory Rules for the Agent:**
 > 1. You MUST NOT break active contracts consumed by external clients or sibling repositories without an expand/contract deprecation period.
-> 2. You MUST NOT attempt to directly mutate files outside this repository tree.
+> 2. You MUST NOT mutate files in sibling/external repositories without first requesting and receiving **explicit human permission**, clearly explaining the target repository, affected files, and planned changes.
 > 3. You MUST mock external service interactions in local automated tests.
 
 ---

@@ -1,3 +1,8 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
 test.sh
 
 # Archives and backups
@@ -21,6 +26,8 @@ bin/
 
 # Agent & dev-harness ephemeral state
 .worktrees/
+.gemini/
+.claude/
 .maestri/
 .harness/queue/done/
 .harness/queue/escalated/
