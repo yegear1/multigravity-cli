@@ -12,6 +12,7 @@ import (
 	"github.com/ye-dev/multigravity-cli/internal/agent"
 	"github.com/ye-dev/multigravity-cli/internal/deck"
 	"github.com/ye-dev/multigravity-cli/internal/gateway"
+	"github.com/ye-dev/multigravity-cli/internal/logbuf"
 	"github.com/ye-dev/multigravity-cli/internal/mcp"
 	"github.com/ye-dev/multigravity-cli/internal/profile"
 	"github.com/ye-dev/multigravity-cli/internal/quota"
@@ -27,6 +28,7 @@ type Config struct {
 	AllowEphemeralPort bool
 	QuotaPollInterval  time.Duration
 	DeckStorePath      string
+	LogBuffer          *logbuf.Buffer
 }
 
 type hubProcess struct {
@@ -58,6 +60,8 @@ type Server struct {
 	mcpHandler  *mcp.HTTPHandler
 	quotaPoller *quota.QuotaPoller
 	deckStore   *deck.Store
+	logBuffer   *logbuf.Buffer
+	logLimiter  *ipRateLimiter
 	patterns    []string
 
 	authMu        sync.Mutex
@@ -96,7 +100,13 @@ func NewServer(cfg Config) *Server {
 		gw.Router().SyncProfiles(profs)
 	}
 
+	logBuffer := cfg.LogBuffer
+	if logBuffer == nil {
+		logBuffer = logbuf.New()
+	}
+
 	mcpSrv := mcp.NewDefaultServer()
+	mcpSrv.SetLogBuffer(logBuffer)
 	mcpH := mcp.NewHTTPHandler(mcpSrv)
 
 	deckStore := deck.DefaultStore()
@@ -118,6 +128,8 @@ func NewServer(cfg Config) *Server {
 		mcpHandler:    mcpH,
 		quotaPoller:   poller,
 		deckStore:     deckStore,
+		logBuffer:     logBuffer,
+		logLimiter:    newIPRateLimiter(logRateLimitMax, logRateLimitWin),
 		pendingLogins: make(map[string]*pendingAuthEntry),
 		hubs:          make(map[string]*hubProcess),
 	}
@@ -144,7 +156,7 @@ func NewServer(cfg Config) *Server {
 
 // Handler returns the HTTP handler with middleware
 func (s *Server) Handler() http.Handler {
-	return s.corsMiddleware(s.authMiddleware(s.mux))
+	return s.errorCaptureMiddleware(s.corsMiddleware(s.authMiddleware(s.mux)))
 }
 
 // Addr returns the configured or active listener address
@@ -229,6 +241,11 @@ func (s *Server) DeckStore() *deck.Store {
 // MCPServer returns the native MCP server instance
 func (s *Server) MCPServer() *mcp.Server {
 	return s.mcpServer
+}
+
+// LogBuffer returns the bounded diagnostic error/log ring buffer for this server.
+func (s *Server) LogBuffer() *logbuf.Buffer {
+	return s.logBuffer
 }
 
 // Shutdown initiates graceful termination of the HTTP server

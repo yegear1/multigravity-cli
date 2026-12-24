@@ -96,7 +96,7 @@ impl DaemonHandle {
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         #[cfg(windows)]
         {
             command.creation_flags(CREATE_NO_WINDOW);
@@ -105,6 +105,11 @@ impl DaemonHandle {
 
         match spawn_result {
             Ok(mut child) => {
+                if let (Some(stderr), Some(log_dir)) =
+                    (child.stderr.take(), crate::server_log::default_log_dir())
+                {
+                    crate::server_log::spawn_capped_pipe(stderr, log_dir);
+                }
                 let healthy = wait_for_health(port, &mut child, Duration::from_secs(5));
                 let error = if healthy {
                     None

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ye-dev/multigravity-cli/internal/config"
+	"github.com/ye-dev/multigravity-cli/internal/logbuf"
 )
 
 // Event models a canonical VictoriaLogs / Vector event.
@@ -158,6 +159,32 @@ func Emit(ev Event) {
 		_, _ = writer.Write(dataWithNL)
 	} else if os.Getenv("MULTIGRAVITY_LOG_TELEMETRY") == "1" || os.Getenv("LOG_FORMAT") == "json" {
 		_, _ = os.Stderr.Write(dataWithNL)
+	}
+
+	// 1b. Mirror warnings and errors into the bounded in-memory ring buffer for live agent inspection.
+	lvl := logbuf.NormalizeLevel(ev.Level)
+	if lvl == "warn" || lvl == "error" {
+		target := ev.Source
+		if target == "" {
+			target = ev.Service
+		}
+		fields := map[string]string{}
+		if ev.TraceID != "" {
+			fields["trace_id"] = ev.TraceID
+		}
+		if ev.TaskID != "" {
+			fields["task_id"] = ev.TaskID
+		}
+		if ev.Profile != "" {
+			fields["profile"] = ev.Profile
+		}
+		if ev.Status != "" {
+			fields["status"] = ev.Status
+		}
+		if ev.Model != "" {
+			fields["model"] = ev.Model
+		}
+		logbuf.Default().Push("telemetry", lvl, target, ev.Message, fields)
 	}
 
 	// 2. Local telemetry file persistence

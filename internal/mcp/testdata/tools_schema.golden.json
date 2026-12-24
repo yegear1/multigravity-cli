@@ -13,6 +13,38 @@
     }
   },
   {
+    "name": "dev_logs",
+    "description": "Query the bounded in-memory ring buffer of sanitized server, HTTP, panic, telemetry, and desktop/web client errors and logs.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string",
+          "description": "Minimum severity level filter (trace, debug, info, warn, error).",
+          "enum": [
+            "trace",
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of most-recent matching entries to return (default 200, max 500)."
+        },
+        "since_id": {
+          "type": "integer",
+          "description": "Only return entries with ID strictly greater than this cursor for incremental polling."
+        },
+        "source": {
+          "type": "string",
+          "description": "Filter by entry source (server, web, desktop, tauri, cli, telemetry)."
+        }
+      }
+    }
+  },
+  {
     "name": "dispatch_cancel",
     "description": "Cancel a currently running dispatched task.",
     "inputSchema": {

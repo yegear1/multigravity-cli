@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/ye-dev/multigravity-cli/internal/config"
+	"github.com/ye-dev/multigravity-cli/internal/logbuf"
 	"github.com/ye-dev/multigravity-cli/internal/server"
 )
 
@@ -50,6 +51,7 @@ By default, the server binds to 127.0.0.1:8989 for loopback security.`,
 			AuthToken:          authToken,
 			Version:            config.Version,
 			StartTime:          time.Now(),
+			LogBuffer:          logbuf.Default(),
 		})
 
 		if err := srv.Listen(); err != nil {

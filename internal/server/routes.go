@@ -29,6 +29,7 @@ func (s *Server) writeJSON(w http.ResponseWriter, status int, data any) {
 }
 
 func (s *Server) writeError(w http.ResponseWriter, status int, msg string) {
+	recordAPIErrorMessage(w, msg)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(APIResponse{
@@ -200,6 +201,8 @@ func (s *Server) setupRoutes() {
 	s.registerPair("GET", "/health", s.handleHealth)
 
 	s.registerPair("GET", "/doctor", s.handleDoctor)
+	s.registerPair("GET", "/dev/logs", s.handleGetDevLogs)
+	s.registerPair("POST", "/dev/logs", s.handlePostDevLogs)
 	s.registerPair("GET", "/catalog", s.handleCatalog)
 	s.registerPair("GET", "/profiles/{name}/catalog", s.handleCatalog)
 

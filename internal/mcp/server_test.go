@@ -16,6 +16,7 @@ import (
 
 	"github.com/ye-dev/multigravity-cli/internal/agent"
 	"github.com/ye-dev/multigravity-cli/internal/dispatch"
+	"github.com/ye-dev/multigravity-cli/internal/logbuf"
 	"github.com/ye-dev/multigravity-cli/internal/profile"
 	"github.com/ye-dev/multigravity-cli/internal/quota"
 )
@@ -856,5 +857,37 @@ func TestRegisterTypedToolSchemaAndDecode(t *testing.T) {
 	srv.HandleRequest(context.Background(), &JSONRPCRequest{JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: json.RawMessage(`{"name":"typed"}`)})
 	if got.Timeout != nil || got.Env == nil {
 		t.Fatalf("absent args: timeout must be nil and env non-nil: %+v", got)
+	}
+}
+
+func TestDevLogsMCPTool(t *testing.T) {
+	buf := logbuf.NewWithCapacity(10)
+	buf.Push("server", "info", "boot", "started", nil)
+	buf.Push("server", "error", "http", "boom", map[string]string{"status": "500"})
+	buf.Push("desktop", "warn", "window:error", "flake", nil)
+
+	srv := NewDefaultServer()
+	srv.SetLogBuffer(buf)
+
+	req := &JSONRPCRequest{
+		JSONRPC: "2.0",
+		ID:      1,
+		Method:  "tools/call",
+		Params:  json.RawMessage(`{"name":"dev_logs","arguments":{"level":"warn","since_id":1,"limit":10}}`),
+	}
+	resp := srv.HandleRequest(context.Background(), req)
+	if resp.Error != nil {
+		t.Fatalf("unexpected RPC error: %+v", resp.Error)
+	}
+	res, ok := resp.Result.(*CallToolResult)
+	if !ok || res.IsError || len(res.Content) == 0 {
+		t.Fatalf("unexpected result: %+v", resp.Result)
+	}
+	var parsed logbuf.QueryResponse
+	if err := json.Unmarshal([]byte(res.Content[0].Text), &parsed); err != nil {
+		t.Fatalf("decode dev_logs JSON: %v", err)
+	}
+	if len(parsed.Entries) != 2 || parsed.Entries[0].ID != 2 || parsed.Entries[1].ID != 3 {
+		t.Fatalf("unexpected dev_logs entries: %+v", parsed.Entries)
 	}
 }

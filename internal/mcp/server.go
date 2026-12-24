@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/ye-dev/multigravity-cli/internal/config"
+	"github.com/ye-dev/multigravity-cli/internal/logbuf"
 )
 
 // ToolHandler represents an execution function for an MCP tool
@@ -23,10 +24,11 @@ type registeredTool struct {
 
 // Server handles JSON-RPC 2.0 requests following the MCP specification
 type Server struct {
-	mu      sync.RWMutex
-	tools   map[string]registeredTool
-	name    string
-	version string
+	mu        sync.RWMutex
+	tools     map[string]registeredTool
+	logBuffer *logbuf.Buffer
+	name      string
+	version   string
 }
 
 // NewServer creates a new Server instance with empty tool registry
@@ -36,10 +38,32 @@ func NewServer() *Server {
 		ver = "2.1.0"
 	}
 	return &Server{
-		tools:   make(map[string]registeredTool),
-		name:    ServerName,
-		version: ver,
+		tools:     make(map[string]registeredTool),
+		logBuffer: logbuf.Default(),
+		name:      ServerName,
+		version:   ver,
 	}
+}
+
+// SetLogBuffer overrides the ring buffer queried by the dev_logs MCP tool.
+func (s *Server) SetLogBuffer(buf *logbuf.Buffer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if buf == nil {
+		s.logBuffer = logbuf.Default()
+		return
+	}
+	s.logBuffer = buf
+}
+
+// LogBuffer returns the ring buffer queried by the dev_logs MCP tool.
+func (s *Server) LogBuffer() *logbuf.Buffer {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.logBuffer == nil {
+		return logbuf.Default()
+	}
+	return s.logBuffer
 }
 
 // RegisterTool registers an invokable MCP tool with its metadata schema and handler

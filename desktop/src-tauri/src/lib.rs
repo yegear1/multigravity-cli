@@ -1,4 +1,5 @@
 mod daemon;
+mod server_log;
 
 use daemon::{DaemonConfig, DaemonHandle};
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};

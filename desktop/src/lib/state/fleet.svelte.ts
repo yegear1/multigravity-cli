@@ -2,6 +2,7 @@ import { getContext, setContext } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
 import { ApiClient } from '$lib/api/client';
+import { defaultDevLogReporter, installErrorBridge } from '$lib/dev-logs';
 import {
 	getDaemonConfig,
 	openExternalUrl,
@@ -97,6 +98,7 @@ export class FleetState {
 	awaySummary = $state<AwaySummary | null>(null);
 
 	private stopSse: (() => void) | null = null;
+	private stopErrorBridge: (() => void) | null = null;
 	private lastActiveAt = Date.now();
 	private notifiedStates = new SvelteMap<string, AttentionState>();
 
@@ -181,7 +183,12 @@ export class FleetState {
 
 		this.daemon = await getDaemonConfig();
 		this.api.configure(this.daemon.base_url, this.daemon.token);
+		defaultDevLogReporter.configure(this.daemon.base_url, this.daemon.token);
+		defaultDevLogReporter.setEnabled(true);
+		this.stopErrorBridge?.();
+		this.stopErrorBridge = installErrorBridge(defaultDevLogReporter);
 		if (this.daemon.error) {
+			defaultDevLogReporter.report('error', 'daemon', this.daemon.error);
 			toast.error('Daemon indisponível', { description: this.daemon.error });
 		}
 
@@ -193,6 +200,8 @@ export class FleetState {
 	destroy(): void {
 		this.stopSse?.();
 		this.stopSse = null;
+		this.stopErrorBridge?.();
+		this.stopErrorBridge = null;
 	}
 
 	private connectSse(): void {

@@ -14,6 +14,7 @@ import (
 	"github.com/ye-dev/multigravity-cli/internal/config"
 	"github.com/ye-dev/multigravity-cli/internal/dispatch"
 	"github.com/ye-dev/multigravity-cli/internal/doctor"
+	"github.com/ye-dev/multigravity-cli/internal/logbuf"
 	"github.com/ye-dev/multigravity-cli/internal/prime"
 	"github.com/ye-dev/multigravity-cli/internal/profile"
 	"github.com/ye-dev/multigravity-cli/internal/quota"
@@ -823,6 +824,26 @@ func RegisterDefaultTools(s *Server) {
 		}
 
 		return NewTextResult(diff), nil
+	})
+
+	type devLogsParams struct {
+		Level   string `json:"level" description:"Minimum severity level filter (trace, debug, info, warn, error)." enum:"trace,debug,info,warn,error"`
+		Source  string `json:"source" description:"Filter by entry source (server, web, desktop, tauri, cli, telemetry)."`
+		SinceID int    `json:"since_id" description:"Only return entries with ID strictly greater than this cursor for incremental polling."`
+		Limit   int    `json:"limit" description:"Maximum number of most-recent matching entries to return (default 200, max 500)."`
+	}
+	RegisterTypedTool(s, "dev_logs", "Query the bounded in-memory ring buffer of sanitized server, HTTP, panic, telemetry, and desktop/web client errors and logs.", func(ctx context.Context, params devLogsParams) (*CallToolResult, error) {
+		var sinceID uint64
+		if params.SinceID > 0 {
+			sinceID = uint64(params.SinceID)
+		}
+		res := s.LogBuffer().Query(logbuf.Query{
+			Level:   params.Level,
+			Source:  params.Source,
+			SinceID: sinceID,
+			Limit:   params.Limit,
+		})
+		return toJSONText(res)
 	})
 }
 
