@@ -237,10 +237,13 @@ export type DevLogEntryLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error';
 export interface DevLogRecord {
 	id: number;
 	ts_ms: number;
+	last_ts_ms?: number;
 	level: DevLogEntryLevel;
 	source: string;
 	target: string;
+	trace_id?: string;
 	message: string;
+	repeat_count?: number;
 	fields?: Record<string, string>;
 }
 
@@ -252,11 +255,20 @@ export interface DevLogCounts {
 	trace: number;
 }
 
+export interface DevLogCrashTail {
+	file: string;
+	lines: number;
+	truncated?: boolean;
+	content: string;
+}
+
 export interface DevLogQuery {
 	level?: string;
 	source?: string;
+	trace_id?: string;
 	since_id?: number;
 	limit?: number;
+	include_crash?: boolean;
 }
 
 export interface DevLogQueryResponse {
@@ -266,4 +278,5 @@ export interface DevLogQueryResponse {
 	capacity: number;
 	dropped: number;
 	totals: DevLogCounts;
+	previous_crash?: DevLogCrashTail;
 }

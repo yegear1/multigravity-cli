@@ -1,6 +1,8 @@
 package logbuf
 
 import (
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -17,22 +19,29 @@ const (
 	// MaxQueryLimit caps the number of entries returned by a single Query.
 	MaxQueryLimit = 500
 
+	// defaultDedupWindow collapses consecutive identical entries emitted in rapid bursts.
+	defaultDedupWindow = 5 * time.Second
+
 	maxMessageChars  = 512
 	maxTargetChars   = 96
+	maxTraceIDChars  = 64
 	maxFieldKeyChars = 48
-	maxFieldValChars = 256
+	maxFieldValChars = 512
 	maxFields        = 12
 )
 
 // Entry is a single sanitized diagnostic log record stored in the ring buffer.
 type Entry struct {
-	ID      uint64            `json:"id"`
-	TSMS    int64             `json:"ts_ms"`
-	Level   string            `json:"level"`
-	Source  string            `json:"source"`
-	Target  string            `json:"target"`
-	Message string            `json:"message"`
-	Fields  map[string]string `json:"fields,omitempty"`
+	ID          uint64            `json:"id"`
+	TSMS        int64             `json:"ts_ms"`
+	LastTSMS    int64             `json:"last_ts_ms,omitempty"`
+	Level       string            `json:"level"`
+	Source      string            `json:"source"`
+	Target      string            `json:"target"`
+	TraceID     string            `json:"trace_id,omitempty"`
+	Message     string            `json:"message"`
+	RepeatCount int               `json:"repeat_count,omitempty"`
+	Fields      map[string]string `json:"fields,omitempty"`
 }
 
 // Counts tracks cumulative entries observed per level since buffer creation.
@@ -44,32 +53,44 @@ type Counts struct {
 	Trace uint64 `json:"trace"`
 }
 
+// CrashTail holds a sanitized tail of a previous daemon stderr/crash log file.
+type CrashTail struct {
+	File      string `json:"file"`
+	Lines     int    `json:"lines"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Content   string `json:"content"`
+}
+
 // Query filters entries returned by Buffer.Query.
 type Query struct {
-	Level   string `json:"level,omitempty"`
-	Source  string `json:"source,omitempty"`
-	SinceID uint64 `json:"since_id,omitempty"`
-	Limit   int    `json:"limit,omitempty"`
+	Level        string `json:"level,omitempty"`
+	Source       string `json:"source,omitempty"`
+	TraceID      string `json:"trace_id,omitempty"`
+	SinceID      uint64 `json:"since_id,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+	IncludeCrash bool   `json:"include_crash,omitempty"`
 }
 
 // QueryResponse is the JSON-ready payload returned by Buffer.Query.
 type QueryResponse struct {
-	Entries  []Entry `json:"entries"`
-	LatestID uint64  `json:"latest_id"`
-	Buffered int     `json:"buffered"`
-	Capacity int     `json:"capacity"`
-	Dropped  uint64  `json:"dropped"`
-	Totals   Counts  `json:"totals"`
+	Entries       []Entry    `json:"entries"`
+	LatestID      uint64     `json:"latest_id"`
+	Buffered      int        `json:"buffered"`
+	Capacity      int        `json:"capacity"`
+	Dropped       uint64     `json:"dropped"`
+	Totals        Counts     `json:"totals"`
+	PreviousCrash *CrashTail `json:"previous_crash,omitempty"`
 }
 
 // Buffer is a bounded, thread-safe in-memory ring buffer storing recent sanitized logs.
 type Buffer struct {
-	mu       sync.Mutex
-	entries  []Entry
-	capacity int
-	nextID   uint64
-	dropped  uint64
-	totals   Counts
+	mu          sync.Mutex
+	entries     []Entry
+	capacity    int
+	nextID      uint64
+	dropped     uint64
+	totals      Counts
+	dedupWindow time.Duration
 }
 
 var defaultBuffer = New()
@@ -90,18 +111,26 @@ func NewWithCapacity(capacity int) *Buffer {
 		capacity = 1
 	}
 	return &Buffer{
-		entries:  make([]Entry, 0, capacity),
-		capacity: capacity,
-		nextID:   1,
+		entries:     make([]Entry, 0, capacity),
+		capacity:    capacity,
+		nextID:      1,
+		dedupWindow: defaultDedupWindow,
 	}
 }
 
-// Push sanitizes, redacts, appends an entry, evicting the oldest if at capacity, and returns its ID.
+// Push sanitizes, redacts, deduplicates consecutive bursts, appends an entry
+// (protecting error/warn entries from low-severity eviction), and returns its ID.
 func (b *Buffer) Push(source, level, target, message string, fields map[string]string) uint64 {
+	return b.PushWithTrace(source, level, target, "", message, fields)
+}
+
+// PushWithTrace behaves like Push while attaching an explicit correlation trace/request ID.
+func (b *Buffer) PushWithTrace(source, level, target, traceID, message string, fields map[string]string) uint64 {
 	normLevel := NormalizeLevel(level)
 	normSource := NormalizeSource(source)
 	cleanTarget := clipText(StripControlChars(target, false), maxTargetChars)
 	cleanMsg := clipText(RedactInlineSecrets(StripControlChars(message, true)), maxMessageChars)
+	cleanTrace := clipText(StripControlChars(traceID, false), maxTraceIDChars)
 
 	var cleanFields map[string]string
 	if len(fields) > 0 {
@@ -126,12 +155,17 @@ func (b *Buffer) Push(source, level, target, message string, fields map[string]s
 			} else {
 				val = clipText(RedactInlineSecrets(StripControlChars(fields[k], false)), maxFieldValChars)
 			}
+			if cleanTrace == "" && (strings.EqualFold(key, "trace_id") || strings.EqualFold(key, "request_id")) && val != "" && val != "[redacted]" {
+				cleanTrace = clipText(val, maxTraceIDChars)
+			}
 			cleanFields[key] = val
 		}
 		if len(cleanFields) == 0 {
 			cleanFields = nil
 		}
 	}
+
+	nowMS := time.Now().UnixMilli()
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -152,22 +186,81 @@ func (b *Buffer) Push(source, level, target, message string, fields map[string]s
 		b.totals.Trace++
 	}
 
+	// Collapse consecutive identical entries emitted within the dedup window so polling
+	// loops or repeated failures cannot evict unrelated diagnostic context.
+	if len(b.entries) > 0 && b.dedupWindow > 0 {
+		last := &b.entries[len(b.entries)-1]
+		lastSeen := last.LastTSMS
+		if lastSeen == 0 {
+			lastSeen = last.TSMS
+		}
+		if nowMS-lastSeen <= b.dedupWindow.Milliseconds() &&
+			last.Source == normSource &&
+			last.Level == normLevel &&
+			last.Target == cleanTarget &&
+			last.TraceID == cleanTrace &&
+			last.Message == cleanMsg &&
+			maps.Equal(last.Fields, cleanFields) {
+			if last.RepeatCount < 2 {
+				last.RepeatCount = 2
+			} else {
+				last.RepeatCount++
+			}
+			last.ID = id
+			last.LastTSMS = nowMS
+			return id
+		}
+	}
+
 	if len(b.entries) >= b.capacity {
-		copy(b.entries, b.entries[1:])
+		evictIdx := b.selectEvictIndex(normLevel)
+		if evictIdx < 0 {
+			// Buffer is full of error/warn entries; drop incoming low-severity noise instead of evicting errors.
+			b.dropped++
+			return id
+		}
+		copy(b.entries[evictIdx:], b.entries[evictIdx+1:])
 		b.entries = b.entries[:len(b.entries)-1]
 		b.dropped++
 	}
 
 	b.entries = append(b.entries, Entry{
 		ID:      id,
-		TSMS:    time.Now().UnixMilli(),
+		TSMS:    nowMS,
 		Level:   normLevel,
 		Source:  normSource,
 		Target:  cleanTarget,
+		TraceID: cleanTrace,
 		Message: cleanMsg,
 		Fields:  cleanFields,
 	})
 	return id
+}
+
+// selectEvictIndex prefers evicting the oldest low-severity entry (info/debug/trace)
+// before evicting warn/error entries. Returns -1 when an incoming low-severity entry
+// would otherwise evict a warn/error entry.
+func (b *Buffer) selectEvictIndex(incomingLevel string) int {
+	for i, e := range b.entries {
+		if !isHighSeverity(e.Level) {
+			return i
+		}
+	}
+	if !isHighSeverity(incomingLevel) {
+		return -1
+	}
+	if incomingLevel == "error" {
+		for i, e := range b.entries {
+			if e.Level == "warn" {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+func isHighSeverity(level string) bool {
+	return level == "error" || level == "warn"
 }
 
 // Query returns up to limit most-recent matching entries in ascending ID order.
@@ -177,6 +270,7 @@ func (b *Buffer) Query(params Query) QueryResponse {
 	if sourceFilter == "client" {
 		sourceFilter = "web"
 	}
+	traceFilter := strings.TrimSpace(params.TraceID)
 	limit := params.Limit
 	if limit <= 0 {
 		limit = DefaultQueryLimit
@@ -200,6 +294,9 @@ func (b *Buffer) Query(params Query) QueryResponse {
 		if sourceFilter != "" && entry.Source != sourceFilter {
 			continue
 		}
+		if traceFilter != "" && !strings.EqualFold(entry.TraceID, traceFilter) {
+			continue
+		}
 		matched = append(matched, cloneEntry(entry))
 	}
 	slices.Reverse(matched)
@@ -212,6 +309,55 @@ func (b *Buffer) Query(params Query) QueryResponse {
 		Dropped:  b.dropped,
 		Totals:   b.totals,
 	}
+}
+
+// FormatMarkdown renders a compact, token-efficient Markdown diagnostic view for AI agents.
+func FormatMarkdown(res QueryResponse) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Dev Logs (`latest_id=%d` · `buffered=%d/%d` · `dropped=%d`)\n\n",
+		res.LatestID, res.Buffered, res.Capacity, res.Dropped)
+	fmt.Fprintf(&b, "Totals: `error=%d` `warn=%d` `info=%d` `debug=%d` `trace=%d`\n\n",
+		res.Totals.Error, res.Totals.Warn, res.Totals.Info, res.Totals.Debug, res.Totals.Trace)
+
+	if len(res.Entries) == 0 {
+		b.WriteString("_No matching entries._\n")
+	} else {
+		for _, e := range res.Entries {
+			ts := time.UnixMilli(e.TSMS).UTC().Format("15:04:05Z")
+			lvl := strings.ToUpper(e.Level)
+			target := e.Source
+			if e.Target != "" {
+				target += "/" + e.Target
+			}
+			fmt.Fprintf(&b, "- `[#%d]` `%s` **%s** `%s`", e.ID, ts, lvl, target)
+			if e.TraceID != "" {
+				fmt.Fprintf(&b, " `trace=%s`", e.TraceID)
+			}
+			if e.RepeatCount > 1 {
+				fmt.Fprintf(&b, " **(x%d)**", e.RepeatCount)
+			}
+			fmt.Fprintf(&b, ": %s", e.Message)
+			if len(e.Fields) > 0 {
+				keys := make([]string, 0, len(e.Fields))
+				for k := range e.Fields {
+					keys = append(keys, k)
+				}
+				slices.Sort(keys)
+				pairs := make([]string, 0, len(keys))
+				for _, k := range keys {
+					pairs = append(pairs, fmt.Sprintf("%s=%s", k, e.Fields[k]))
+				}
+				fmt.Fprintf(&b, " `{%s}`", strings.Join(pairs, ", "))
+			}
+			b.WriteByte('\n')
+		}
+	}
+
+	if res.PreviousCrash != nil && strings.TrimSpace(res.PreviousCrash.Content) != "" {
+		fmt.Fprintf(&b, "\n## Previous Crash Log (`%s`, %d lines)\n\n```text\n%s\n```\n",
+			res.PreviousCrash.File, res.PreviousCrash.Lines, res.PreviousCrash.Content)
+	}
+	return b.String()
 }
 
 func cloneEntry(e Entry) Entry {
@@ -273,6 +419,10 @@ func NormalizeSource(source string) string {
 		return "cli"
 	case "telemetry":
 		return "telemetry"
+	case "mobile":
+		return "mobile"
+	case "worker":
+		return "worker"
 	default:
 		return "server"
 	}

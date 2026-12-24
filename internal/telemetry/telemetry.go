@@ -184,7 +184,7 @@ func Emit(ev Event) {
 		if ev.Model != "" {
 			fields["model"] = ev.Model
 		}
-		logbuf.Default().Push("telemetry", lvl, target, ev.Message, fields)
+		logbuf.Default().PushWithTrace("telemetry", lvl, target, ev.TraceID, ev.Message, fields)
 	}
 
 	// 2. Local telemetry file persistence

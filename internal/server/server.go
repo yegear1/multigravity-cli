@@ -29,6 +29,7 @@ type Config struct {
 	QuotaPollInterval  time.Duration
 	DeckStorePath      string
 	LogBuffer          *logbuf.Buffer
+	LogDir             string
 }
 
 type hubProcess struct {

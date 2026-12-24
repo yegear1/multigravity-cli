@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strconv"
@@ -43,6 +44,10 @@ By default, the server binds to 127.0.0.1:8989 for loopback security.`,
 		if authToken == "" {
 			authToken = os.Getenv("MULTIGRAVITY_API_TOKEN")
 		}
+
+		prevLogger := slog.Default()
+		slog.SetDefault(slog.New(logbuf.NewSlogHandler(prevLogger.Handler(), logbuf.Default(), "server", slog.LevelWarn)))
+		defer slog.SetDefault(prevLogger)
 
 		srv := server.NewServer(server.Config{
 			Host:               serveHost,

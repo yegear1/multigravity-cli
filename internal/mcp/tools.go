@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -827,22 +828,58 @@ func RegisterDefaultTools(s *Server) {
 	})
 
 	type devLogsParams struct {
-		Level   string `json:"level" description:"Minimum severity level filter (trace, debug, info, warn, error)." enum:"trace,debug,info,warn,error"`
-		Source  string `json:"source" description:"Filter by entry source (server, web, desktop, tauri, cli, telemetry)."`
-		SinceID int    `json:"since_id" description:"Only return entries with ID strictly greater than this cursor for incremental polling."`
-		Limit   int    `json:"limit" description:"Maximum number of most-recent matching entries to return (default 200, max 500)."`
+		Level        string `json:"level" description:"Minimum severity level filter (trace, debug, info, warn, error)." enum:"trace,debug,info,warn,error"`
+		Source       string `json:"source" description:"Filter by entry source (server, web, desktop, tauri, cli, telemetry, mobile, worker)."`
+		TraceID      string `json:"trace_id" description:"Filter entries matching a specific correlation trace/request ID."`
+		SinceID      int    `json:"since_id" description:"Only return entries with ID strictly greater than this cursor for incremental polling."`
+		Limit        int    `json:"limit" description:"Maximum number of most-recent matching entries to return (default 200, max 500)."`
+		IncludeCrash bool   `json:"include_crash" description:"Include sanitized tail of the previous daemon stderr/crash log when available."`
+		Format       string `json:"format" description:"Output format: json (default) or markdown for compact token-efficient inspection." enum:"json,markdown"`
+		URL          string `json:"url" description:"Optional daemon base URL override (e.g. http://127.0.0.1:8989) to query any dev-logs v1 server."`
 	}
-	RegisterTypedTool(s, "dev_logs", "Query the bounded in-memory ring buffer of sanitized server, HTTP, panic, telemetry, and desktop/web client errors and logs.", func(ctx context.Context, params devLogsParams) (*CallToolResult, error) {
+	RegisterTypedTool(s, "dev_logs", "Query the bounded sanitized error/log ring buffer (with automatic HTTP daemon proxy when running via standalone stdio MCP).", func(ctx context.Context, params devLogsParams) (*CallToolResult, error) {
 		var sinceID uint64
 		if params.SinceID > 0 {
 			sinceID = uint64(params.SinceID)
 		}
-		res := s.LogBuffer().Query(logbuf.Query{
-			Level:   params.Level,
-			Source:  params.Source,
-			SinceID: sinceID,
-			Limit:   params.Limit,
-		})
+		q := logbuf.Query{
+			Level:        params.Level,
+			Source:       params.Source,
+			TraceID:      params.TraceID,
+			SinceID:      sinceID,
+			Limit:        params.Limit,
+			IncludeCrash: params.IncludeCrash,
+		}
+
+		var res logbuf.QueryResponse
+		var fetchedRemote bool
+		if params.URL != "" {
+			baseURL, token := s.resolveDaemonProxyTarget(params.URL)
+			remoteRes, err := fetchDaemonDevLogs(ctx, baseURL, token, q)
+			if err != nil {
+				return nil, fmt.Errorf("failed to query dev_logs at %s: %w", baseURL, err)
+			}
+			res = remoteRes
+			fetchedRemote = true
+		} else if !s.HasBoundLogBuffer() {
+			baseURL, token := s.resolveDaemonProxyTarget("")
+			if remoteRes, err := fetchDaemonDevLogs(ctx, baseURL, token, q); err == nil {
+				res = remoteRes
+				fetchedRemote = true
+			}
+		}
+
+		if !fetchedRemote {
+			res = s.LogBuffer().Query(q)
+			if q.IncludeCrash && res.PreviousCrash == nil {
+				logDir := filepath.Join(config.GetMultigravityHome(), ".multigravity")
+				res.PreviousCrash = logbuf.ReadPreviousCrash(logDir, 80, 16*1024)
+			}
+		}
+
+		if strings.EqualFold(params.Format, "markdown") {
+			return NewTextResult(logbuf.FormatMarkdown(res)), nil
+		}
 		return toJSONText(res)
 	})
 }

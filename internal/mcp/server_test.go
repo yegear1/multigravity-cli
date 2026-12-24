@@ -891,3 +891,67 @@ func TestDevLogsMCPTool(t *testing.T) {
 		t.Fatalf("unexpected dev_logs entries: %+v", parsed.Entries)
 	}
 }
+
+func TestDevLogsMCPToolProxiesStandaloneToDaemonAndFormatsMarkdown(t *testing.T) {
+	var gotAuth, gotQuery string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"success": true,
+			"data": logbuf.QueryResponse{
+				Entries: []logbuf.Entry{
+					{
+						ID:          11,
+						TSMS:        1735060000000,
+						Level:       "error",
+						Source:      "server",
+						Target:      "http:panic",
+						TraceID:     "req-abc",
+						Message:     "remote daemon panic",
+						RepeatCount: 2,
+					},
+				},
+				LatestID: 11,
+				Buffered: 1,
+				Capacity: 500,
+				Totals:   logbuf.Counts{Error: 2},
+			},
+		})
+	}))
+	defer ts.Close()
+
+	// Unbound server (simulating standalone stdio MCP process) should proxy to daemon.
+	srv := NewDefaultServer()
+	srv.SetDaemonClient(ts.URL, "secret-tok")
+
+	req := &JSONRPCRequest{
+		JSONRPC: "2.0",
+		ID:      2,
+		Method:  "tools/call",
+		Params:  json.RawMessage(`{"name":"dev_logs","arguments":{"level":"warn","trace_id":"req-abc","include_crash":true,"format":"markdown"}}`),
+	}
+	resp := srv.HandleRequest(context.Background(), req)
+	if resp.Error != nil {
+		t.Fatalf("unexpected RPC error: %+v", resp.Error)
+	}
+	res, ok := resp.Result.(*CallToolResult)
+	if !ok || res.IsError || len(res.Content) == 0 {
+		t.Fatalf("unexpected result: %+v", resp.Result)
+	}
+	if gotAuth != "Bearer secret-tok" {
+		t.Fatalf("Authorization = %q, want Bearer secret-tok", gotAuth)
+	}
+	for _, want := range []string{"level=warn", "trace_id=req-abc", "include_crash=1"} {
+		if !strings.Contains(gotQuery, want) {
+			t.Fatalf("proxy query %q missing %q", gotQuery, want)
+		}
+	}
+	md := res.Content[0].Text
+	for _, want := range []string{"# Dev Logs", "trace=req-abc", "(x2)", "remote daemon panic"} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("markdown output missing %q:\n%s", want, md)
+		}
+	}
+}

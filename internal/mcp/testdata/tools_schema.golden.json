@@ -14,10 +14,22 @@
   },
   {
     "name": "dev_logs",
-    "description": "Query the bounded in-memory ring buffer of sanitized server, HTTP, panic, telemetry, and desktop/web client errors and logs.",
+    "description": "Query the bounded sanitized error/log ring buffer (with automatic HTTP daemon proxy when running via standalone stdio MCP).",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "format": {
+          "type": "string",
+          "description": "Output format: json (default) or markdown for compact token-efficient inspection.",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        },
+        "include_crash": {
+          "type": "boolean",
+          "description": "Include sanitized tail of the previous daemon stderr/crash log when available."
+        },
         "level": {
           "type": "string",
           "description": "Minimum severity level filter (trace, debug, info, warn, error).",
@@ -39,7 +51,15 @@
         },
         "source": {
           "type": "string",
-          "description": "Filter by entry source (server, web, desktop, tauri, cli, telemetry)."
+          "description": "Filter by entry source (server, web, desktop, tauri, cli, telemetry, mobile, worker)."
+        },
+        "trace_id": {
+          "type": "string",
+          "description": "Filter entries matching a specific correlation trace/request ID."
+        },
+        "url": {
+          "type": "string",
+          "description": "Optional daemon base URL override (e.g. http://127.0.0.1:8989) to query any dev-logs v1 server."
         }
       }
     }

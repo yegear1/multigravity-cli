@@ -24,11 +24,14 @@ type registeredTool struct {
 
 // Server handles JSON-RPC 2.0 requests following the MCP specification
 type Server struct {
-	mu        sync.RWMutex
-	tools     map[string]registeredTool
-	logBuffer *logbuf.Buffer
-	name      string
-	version   string
+	mu             sync.RWMutex
+	tools          map[string]registeredTool
+	logBuffer      *logbuf.Buffer
+	boundLogBuffer bool
+	daemonBaseURL  string
+	daemonToken    string
+	name           string
+	version        string
 }
 
 // NewServer creates a new Server instance with empty tool registry
@@ -45,15 +48,41 @@ func NewServer() *Server {
 	}
 }
 
-// SetLogBuffer overrides the ring buffer queried by the dev_logs MCP tool.
+// SetLogBuffer overrides the ring buffer queried by the dev_logs MCP tool and
+// marks this MCP server as bound to an in-process buffer (disabling HTTP daemon proxy).
 func (s *Server) SetLogBuffer(buf *logbuf.Buffer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if buf == nil {
 		s.logBuffer = logbuf.Default()
+		s.boundLogBuffer = false
 		return
 	}
 	s.logBuffer = buf
+	s.boundLogBuffer = true
+}
+
+// HasBoundLogBuffer reports whether SetLogBuffer bound an explicit in-process buffer.
+func (s *Server) HasBoundLogBuffer() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.boundLogBuffer
+}
+
+// SetDaemonClient configures the daemon HTTP API base URL and bearer token used by
+// standalone MCP transports (e.g. stdio) when proxying dev_logs queries to the live daemon.
+func (s *Server) SetDaemonClient(baseURL, token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.daemonBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	s.daemonToken = strings.TrimSpace(token)
+}
+
+// DaemonClient returns the configured daemon base URL and bearer token.
+func (s *Server) DaemonClient() (string, string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.daemonBaseURL, s.daemonToken
 }
 
 // LogBuffer returns the ring buffer queried by the dev_logs MCP tool.

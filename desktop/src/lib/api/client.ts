@@ -18,10 +18,12 @@ import type {
 
 export class ApiError extends Error {
 	status: number;
-	constructor(message: string, status: number) {
+	traceId?: string;
+	constructor(message: string, status: number, traceId?: string) {
 		super(message);
 		this.name = 'ApiError';
 		this.status = status;
+		this.traceId = traceId;
 	}
 }
 
@@ -82,7 +84,8 @@ export class ApiClient {
 				parsed && typeof parsed === 'object' && 'error' in parsed
 					? String((parsed as { error: unknown }).error)
 					: res.statusText || `HTTP ${res.status}`;
-			throw new ApiError(msg, res.status);
+			const traceId = res.headers.get('X-Request-ID') ?? undefined;
+			throw new ApiError(msg, res.status, traceId);
 		}
 		return unwrap<T>(parsed);
 	}
@@ -354,8 +357,10 @@ export class ApiClient {
 		const params = new URLSearchParams();
 		if (query.level) params.set('level', query.level);
 		if (query.source) params.set('source', query.source);
+		if (query.trace_id) params.set('trace_id', query.trace_id);
 		if (query.since_id && query.since_id > 0) params.set('since_id', String(query.since_id));
 		if (query.limit && query.limit > 0) params.set('limit', String(query.limit));
+		if (query.include_crash) params.set('include_crash', '1');
 		const qs = params.toString();
 		return this.request<DevLogQueryResponse>(`/api/v1/dev/logs${qs ? `?${qs}` : ''}`);
 	}

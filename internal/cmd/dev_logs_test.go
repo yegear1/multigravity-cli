@@ -97,3 +97,35 @@ func TestDevLogsCommandErrorEnvelope(t *testing.T) {
 		t.Fatalf("expected unauthorized error, got %v", err)
 	}
 }
+
+func TestDevLogsCommandMarkdownAndTraceID(t *testing.T) {
+	var gotQuery, gotAccept string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		gotAccept = r.Header.Get("Accept")
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		_, _ = w.Write([]byte("# Dev Logs (`latest_id=9`)\n- `[#9]` **ERROR** `server/http` `trace=req-9`: boom\n"))
+	}))
+	defer ts.Close()
+
+	out, err := executeCommand(rootCmd, "dev-logs",
+		"--url", ts.URL,
+		"--trace-id", "req-9",
+		"--include-crash",
+		"--format", "markdown",
+	)
+	if err != nil {
+		t.Fatalf("dev-logs --format markdown failed: %v", err)
+	}
+	if gotAccept != "text/markdown" {
+		t.Fatalf("Accept = %q, want text/markdown", gotAccept)
+	}
+	for _, want := range []string{"trace_id=req-9", "include_crash=1", "format=markdown"} {
+		if !strings.Contains(gotQuery, want) {
+			t.Fatalf("query %q missing %q", gotQuery, want)
+		}
+	}
+	if !strings.Contains(out, "trace=req-9") {
+		t.Fatalf("unexpected markdown output: %q", out)
+	}
+}

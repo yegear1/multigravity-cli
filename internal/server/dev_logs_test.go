@@ -3,8 +3,11 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -137,7 +140,7 @@ func TestDevLogsRateLimitDoesNotFloodBuffer(t *testing.T) {
 	h := srv.Handler()
 
 	for i := 0; i < 4; i++ {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/dev/logs", bytes.NewBufferString(`{"message":"hi"}`))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/dev/logs", bytes.NewBufferString(fmt.Sprintf(`{"message":"hi-%d"}`, i)))
 		req.RemoteAddr = "127.0.0.1:50000"
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -153,6 +156,54 @@ func TestDevLogsRateLimitDoesNotFloodBuffer(t *testing.T) {
 	snap := srv.LogBuffer().Query(logbuf.Query{})
 	if snap.Buffered != 2 {
 		t.Fatalf("expected only 2 buffered entries (no 429 flood), got %d: %+v", snap.Buffered, snap.Entries)
+	}
+}
+
+func TestDevLogsPanicStackTraceTraceIDMarkdownAndCrash(t *testing.T) {
+	logDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(logDir, "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logDir, "logs", "servidor-anterior.log"), []byte("fatal: boom Bearer secret777\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewServer(Config{LogDir: logDir})
+	defer srv.Shutdown(t.Context())
+	srv.register("GET", "/api/v1/test/panic", func(w http.ResponseWriter, r *http.Request) {
+		panic("nil deref")
+	})
+	h := srv.Handler()
+
+	panicReq := httptest.NewRequest(http.MethodGet, "/api/v1/test/panic", nil)
+	panicReq.Header.Set("X-Request-ID", "trace-panic-1")
+	panicRec := httptest.NewRecorder()
+	h.ServeHTTP(panicRec, panicReq)
+	if panicRec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d", panicRec.Code)
+	}
+	if got := panicRec.Header().Get("X-Request-ID"); got != "trace-panic-1" {
+		t.Fatalf("X-Request-ID = %q, want trace-panic-1", got)
+	}
+
+	snap := srv.LogBuffer().Query(logbuf.Query{TraceID: "trace-panic-1"})
+	if len(snap.Entries) != 1 || snap.Entries[0].Fields["stack"] == "" {
+		t.Fatalf("expected panic entry with trace_id and stack, got %+v", snap.Entries)
+	}
+
+	// Markdown format + include_crash
+	mdReq := httptest.NewRequest(http.MethodGet, "/api/v1/dev/logs?trace_id=trace-panic-1&include_crash=1&format=markdown", nil)
+	mdRec := httptest.NewRecorder()
+	h.ServeHTTP(mdRec, mdReq)
+	if mdRec.Code != http.StatusOK {
+		t.Fatalf("markdown status = %d, body = %s", mdRec.Code, mdRec.Body.String())
+	}
+	if ct := mdRec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/markdown") {
+		t.Fatalf("Content-Type = %q, want text/markdown", ct)
+	}
+	body := mdRec.Body.String()
+	if !strings.Contains(body, "trace=trace-panic-1") || !strings.Contains(body, "Previous Crash Log") || strings.Contains(body, "secret777") {
+		t.Fatalf("unexpected markdown body:\n%s", body)
 	}
 }
 

@@ -85,10 +85,46 @@ describe('DevLogReporter', () => {
 			message: 'script exploded',
 			fields: { file: 'app.ts', line: '12', col: '4' }
 		});
+		expect(body.entries[0].fields.stack).toContain('script exploded');
 
 		cleanup();
 		window.dispatchEvent(new ErrorEvent('error', { message: 'after cleanup' }));
 		await reporter.flush();
 		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it('captures console.error with traceId and restores console.error on cleanup', async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+		const origConsoleError = console.error;
+		const consoleSpy = vi.fn();
+		console.error = consoleSpy;
+
+		const reporter = new DevLogReporter({
+			enabled: true,
+			fetchImpl: fetchMock,
+			flushDelayMs: 5000
+		});
+		const cleanup = installErrorBridge(reporter, { captureConsoleError: true });
+
+		try {
+			const apiErr = Object.assign(new Error('backend 500'), { traceId: 'req-abc', status: 500 });
+			console.error('load failed:', apiErr);
+			await reporter.flush();
+
+			expect(consoleSpy).toHaveBeenCalledTimes(1);
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+			const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+			expect(body.entries[0]).toMatchObject({
+				level: 'error',
+				target: 'console:error',
+				trace_id: 'req-abc',
+				message: 'load failed: backend 500',
+				fields: { name: 'Error', status: '500' }
+			});
+		} finally {
+			cleanup();
+			expect(console.error).toBe(consoleSpy);
+			console.error = origConsoleError;
+		}
 	});
 });

@@ -11,6 +11,7 @@
 	let sourceFilter = $state('');
 	let sinceId = $state(0);
 	let autoRefresh = $state(false);
+	let includeCrash = $state(false);
 	let data = $state<DevLogQueryResponse | null>(null);
 	let loading = $state(false);
 	let error = $state<string | null>(null);
@@ -37,7 +38,8 @@
 				level: levelFilter || undefined,
 				source: sourceFilter || undefined,
 				since_id: sinceId > 0 ? sinceId : undefined,
-				limit: 200
+				limit: 200,
+				include_crash: includeCrash || undefined
 			});
 		} catch (err) {
 			error = String(err);
@@ -57,6 +59,7 @@
 		void levelFilter;
 		void sourceFilter;
 		void sinceId;
+		void includeCrash;
 		void loadLogs();
 	});
 
@@ -79,6 +82,10 @@
 			<span>Logs &amp; Erros</span>
 		</div>
 		<div class="flex items-center gap-1">
+			<label class="flex items-center gap-1 text-xs text-muted-foreground cursor-pointer pr-1">
+				<input type="checkbox" bind:checked={includeCrash} class="accent-primary" />
+				<span>Crash</span>
+			</label>
 			<label class="flex items-center gap-1 text-xs text-muted-foreground cursor-pointer pr-1">
 				<input type="checkbox" bind:checked={autoRefresh} class="accent-primary" />
 				<span>Auto</span>
@@ -159,11 +166,21 @@
 						<span class="font-semibold uppercase {levelClass(entry.level)}">
 							#{entry.id}
 							{entry.level}
+							{#if entry.repeat_count && entry.repeat_count > 1}
+								<span class="ml-1 rounded bg-surface-raised px-1 py-0.5 text-muted-foreground">
+									x{entry.repeat_count}
+								</span>
+							{/if}
 						</span>
 						<span class="text-muted-foreground tabular-nums">{formatTime(entry.ts_ms)}</span>
 					</div>
-					<div class="text-muted-foreground truncate">
-						{entry.source}{entry.target ? `/${entry.target}` : ''}
+					<div class="flex items-center justify-between gap-2 text-muted-foreground">
+						<span class="truncate">{entry.source}{entry.target ? `/${entry.target}` : ''}</span>
+						{#if entry.trace_id}
+							<span class="shrink-0 rounded bg-surface-raised px-1 py-0.5 text-[10px]">
+								{entry.trace_id}
+							</span>
+						{/if}
 					</div>
 					<div class="text-foreground break-words whitespace-pre-wrap">{entry.message}</div>
 					{#if entry.fields && Object.keys(entry.fields).length > 0}
@@ -179,6 +196,16 @@
 					{/if}
 				</article>
 			{/each}
+		{/if}
+		{#if data?.previous_crash}
+			<details class="rounded-md border border-border bg-canvas p-2 text-xs font-mono">
+				<summary class="cursor-pointer font-semibold text-muted-foreground">
+					Crash anterior ({data.previous_crash.file} · {data.previous_crash.lines} linhas)
+				</summary>
+				<pre
+					class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-foreground"
+				>{data.previous_crash.content}</pre>
+			</details>
 		{/if}
 	</div>
 </aside>
