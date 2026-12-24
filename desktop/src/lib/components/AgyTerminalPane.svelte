@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import '@xterm/xterm/css/xterm.css';
 	import { FitAddon } from '@xterm/addon-fit';
 	import { Terminal } from '@xterm/xterm';
@@ -13,6 +14,7 @@
 	import { getFleet } from '$lib/state/fleet.svelte';
 	import type { AgentSession } from '$lib/types';
 	import { formatPct, formatRam, pathBasename } from '$lib/utils/format';
+	import { readMonoFont, readTerminalTheme } from '$lib/utils/terminal-theme';
 
 	type Props = {
 		session: AgentSession;
@@ -29,43 +31,13 @@
 	let pty: PtyConnection | null = null;
 	let fitAddon: FitAddon | null = null;
 
+	const sessionId = $derived(session.id);
 	const quota = $derived(fleet.quotaMap.get(session.profile));
 	const attention = $derived(resolveSessionAttention(session, fleet.quotaMap));
 	const best = $derived(fleet.bestCandidate(session.profile));
 
-	function resolveTokenColor(varName: string): string | undefined {
-		const raw = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
-		if (!raw) return undefined;
-		const canvas = document.createElement('canvas');
-		canvas.width = 1;
-		canvas.height = 1;
-		const ctx = canvas.getContext('2d');
-		if (!ctx) return undefined;
-		ctx.clearRect(0, 0, 1, 1);
-		ctx.fillStyle = raw;
-		ctx.fillRect(0, 0, 1, 1);
-		const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
-		if (a === 0) return undefined;
-		const toHex = (n: number) => n.toString(16).padStart(2, '0');
-		return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
-	}
-
-	function readTerminalTheme() {
-		return {
-			background: resolveTokenColor('--canvas'),
-			foreground: resolveTokenColor('--ink'),
-			cursor: resolveTokenColor('--accent'),
-			selectionBackground: resolveTokenColor('--selection-bg'),
-			selectionForeground: resolveTokenColor('--selection-ink')
-		};
-	}
-
-	function readMonoFont(): string {
-		const raw = getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim();
-		return raw || 'ui-monospace, SFMono-Regular, Menlo, monospace';
-	}
-
 	function attachTerminal(node: HTMLDivElement) {
+		const id = sessionId;
 		let disposed = false;
 		const term = new Terminal({
 			cursorBlink: true,
@@ -89,22 +61,26 @@
 			}
 		};
 
-		const conn = connectSessionPty(fleet.api, session.id, {
-			onData: (chunk) => {
-				if (!disposed) term.write(chunk);
-			},
-			onState: (updated) => fleet.updateSessionLocal(updated),
-			onTransport: (kind) => (transport = kind),
-			onExit: (code) => {
-				if (!disposed) term.writeln(`\r\n[sessão encerrada com código ${code}]`);
+		const conn = connectSessionPty(
+			untrack(() => fleet.api),
+			id,
+			{
+				onData: (chunk) => {
+					if (!disposed) term.write(chunk);
+				},
+				onState: (updated) => fleet.updateSessionLocal(updated),
+				onTransport: (kind) => (transport = kind),
+				onExit: (code) => {
+					if (!disposed) term.writeln(`\r\n[sessão encerrada com código ${code}]`);
+				}
 			}
-		});
+		);
 		pty = conn;
 
 		const rafId = requestAnimationFrame(() => safeFit());
 		const inputSub = term.onData((data) => conn.sendInput(data));
 		const resizeObserver = new ResizeObserver(() => {
-			if (fleet.ecoMode && !visible) return;
+			if (untrack(() => fleet.ecoMode && !visible)) return;
 			safeFit();
 		});
 		resizeObserver.observe(node);
