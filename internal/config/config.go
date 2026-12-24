@@ -54,8 +54,6 @@ func GetProfileDir(name string) string {
 // GetUserDataDir returns the platform-specific user-data-dir for Antigravity
 func GetUserDataDir(profileDir string) string {
 	switch runtime.GOOS {
-	case "darwin":
-		return filepath.Join(profileDir, "Library", "Application Support", "Antigravity")
 	case "windows":
 		return filepath.Join(profileDir, "AppData", "Roaming", "Antigravity")
 	default: // linux, freebsd, etc.

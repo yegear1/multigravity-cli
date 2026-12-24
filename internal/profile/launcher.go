@@ -62,11 +62,6 @@ func BuildLaunchCommand(name string, forwardArgs []string) (*exec.Cmd, error) {
 	var cmdArgs []string
 
 	switch runtime.GOOS {
-	case "darwin":
-		cmdName = "open"
-		cmdArgs = []string{"-n", appPath, "--args", "--user-data-dir", dataDir, "--extensions-dir", extDir}
-		cmdArgs = append(cmdArgs, forwardArgs...)
-
 	case "windows":
 		cmdName = appPath
 		cmdArgs = forwardArgs
@@ -105,7 +100,7 @@ func BuildLaunchCommand(name string, forwardArgs []string) (*exec.Cmd, error) {
 		envMap["USERPROFILE"] = profileDir
 		envMap["APPDATA"] = filepath.Join(profileDir, "AppData", "Roaming")
 		envMap["LOCALAPPDATA"] = filepath.Join(profileDir, "AppData", "Local")
-	} else if runtime.GOOS != "darwin" {
+	} else {
 		envMap["XDG_CONFIG_HOME"] = filepath.Join(profileDir, ".config")
 		envMap["XDG_CACHE_HOME"] = filepath.Join(profileDir, ".cache")
 		envMap["XDG_DATA_HOME"] = filepath.Join(profileDir, ".local", "share")

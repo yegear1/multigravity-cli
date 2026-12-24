@@ -30,15 +30,6 @@ func EnsureProfileLayout(profileDir string) error {
 	}
 
 	switch runtime.GOOS {
-	case "darwin":
-		_ = os.MkdirAll(filepath.Join(profileDir, "Library", "Application Support"), 0755)
-		keychains := filepath.Join(realHome, "Library", "Keychains")
-		profileKeychains := filepath.Join(profileDir, "Library", "Keychains")
-		if _, err := os.Stat(keychains); err == nil {
-			if _, err := os.Lstat(profileKeychains); os.IsNotExist(err) {
-				_ = os.Symlink(keychains, profileKeychains)
-			}
-		}
 	case "windows":
 		_ = os.MkdirAll(filepath.Join(profileDir, "AppData", "Roaming", "Antigravity"), 0755)
 		_ = os.MkdirAll(filepath.Join(profileDir, "AppData", "Local"), 0755)

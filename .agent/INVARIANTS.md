@@ -38,10 +38,6 @@
 
 ## 3. Platform-Specific Behavior
 
-### macOS (Darwin)
-- **Keychains:** `Library/Keychains` MUST be symlinked to `$HOME/Library/Keychains` if absent; otherwise macOS refuses to persist credentials.
-- **Shortcuts:** Created at `$HOME/Applications/Multigravity <name>.app` matching canonical macOS bundle structure with `Contents/MacOS/run`, `Info.plist`, and embedded `Contents/Resources/icon.icns` (`//go:embed`).
-
 ### Linux
 - **XDG Base Directory:** `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`, and `XDG_STATE_HOME` MUST point to dedicated subdirectories inside the profile to prevent host pollution.
 - **Shortcuts:** Generated in `~/.local/share/applications/multigravity-<name>.desktop` pointing to wrapper script `~/.local/share/multigravity/launchers/<name>.sh` with icon at `~/.local/share/multigravity/icon.png`. The wrapper exports `MULTIGRAVITY_LAUNCH_WAIT=1` and strips `ELECTRON_RUN_AS_NODE` prior to `exec`: WSL (`wslg.exe`) terminates GUI sessions if shortcut processes exit prematurely, while Cursor/VS Code export `ELECTRON_RUN_AS_NODE=1`, causing Electron binaries to reject `--user-data-dir`. WSL shortcuts cannot use `--cd "~"` (`Wsl/E_INVALIDARG`); absolute paths (`/home/<user>`) are mandatory.

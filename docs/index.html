@@ -93,7 +93,7 @@
           <div class="metric-chip">⚡ <strong>Go 1.27.1+</strong> Native Binary (&lt;10ms)</div>
           <div class="metric-chip">💾 <strong>99.6% Disk Savings</strong> with Auth-Only</div>
           <div class="metric-chip">🛡️ <strong>Strict Isolation</strong> of OAuth & JetSki Tokens</div>
-          <div class="metric-chip">🐧 🍏 🪟 <strong>Linux &bull; macOS &bull; Windows</strong></div>
+          <div class="metric-chip">🐧 🪟 <strong>Linux &bull; Windows</strong></div>
         </div>
       </div>
     </section>
@@ -159,9 +159,6 @@
           <button class="os-tab-btn active" data-os="linux" role="tab" aria-selected="true">
             <span>🐧 Linux</span>
           </button>
-          <button class="os-tab-btn" data-os="macos" role="tab" aria-selected="false">
-            <span>🍏 macOS</span>
-          </button>
           <button class="os-tab-btn" data-os="windows" role="tab" aria-selected="false">
             <span>🪟 Windows</span>
           </button>
@@ -207,51 +204,6 @@
               <div class="step-code">
                 <code>multigravity quota dev</code>
                 <button class="copy-btn step-copy-btn" data-code="multigravity quota dev">Copy</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- macOS Guide -->
-        <div id="pane-macos" class="os-content-pane">
-          <div class="step-grid">
-            <div class="step-card">
-              <div class="step-number">1</div>
-              <h4>Automatic Install</h4>
-              <p>Fetches the universal Darwin binary (Apple Silicon arm64 & Intel amd64) and links Keychains.</p>
-              <div class="step-code">
-                <code>curl -fsSL https://raw.githubusercontent.com/yegear1/multigravity-cli/main/install.sh | bash</code>
-                <button class="copy-btn step-copy-btn" data-code="curl -fsSL https://raw.githubusercontent.com/yegear1/multigravity-cli/main/install.sh | bash">Copy</button>
-              </div>
-            </div>
-
-            <div class="step-card">
-              <div class="step-number">2</div>
-              <h4>Create Auth-Only Profile</h4>
-              <p>Shares all your VS Code / Antigravity extensions and keybindings with zero disk bloat.</p>
-              <div class="step-code">
-                <code>multigravity new work --auth-only --color emerald</code>
-                <button class="copy-btn step-copy-btn" data-code="multigravity new work --auth-only --color emerald">Copy</button>
-              </div>
-            </div>
-
-            <div class="step-card">
-              <div class="step-number">3</div>
-              <h4>Native .app Bundle</h4>
-              <p>Generates <code>~/Applications/Multigravity work.app</code> with embedded retina ICNS icons for Spotlight & Dock.</p>
-              <div class="step-code">
-                <code>multigravity work</code>
-                <button class="copy-btn step-copy-btn" data-code="multigravity work">Copy</button>
-              </div>
-            </div>
-
-            <div class="step-card">
-              <div class="step-number">4</div>
-              <h4>Watchdog Prime</h4>
-              <p>Automate background resets so weekly quota resets the second a new cycle starts.</p>
-              <div class="step-code">
-                <code>multigravity prime --install-cron</code>
-                <button class="copy-btn step-copy-btn" data-code="multigravity prime --install-cron">Copy</button>
               </div>
             </div>
           </div>
@@ -685,7 +637,7 @@
               <svg class="faq-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
             </summary>
             <div class="faq-content">
-              Run <code>./uninstall.sh</code> on Linux/macOS or <code>./uninstall.ps1</code> on Windows. The script cleans up binary links in <code>~/.local/bin</code>, desktop shortcuts, background cron/systemd jobs, and prompts whether you want to preserve or remove profile directories in <code>~/AntigravityProfiles</code>.
+              Run <code>./uninstall.sh</code> on Linux or <code>./uninstall.ps1</code> on Windows. The script cleans up binary links in <code>~/.local/bin</code>, desktop shortcuts, background cron/systemd jobs, and prompts whether you want to preserve or remove profile directories in <code>~/AntigravityProfiles</code>.
             </div>
           </details>
         </div>

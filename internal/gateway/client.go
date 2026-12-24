@@ -69,8 +69,6 @@ func NewClient(opts ...ClientOption) *Client {
 	switch runtime.GOOS {
 	case "windows":
 		plat = "WINDOWS"
-	case "darwin":
-		plat = "MACOS"
 	}
 
 	c := &Client{

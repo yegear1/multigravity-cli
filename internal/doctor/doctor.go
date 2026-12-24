@@ -12,7 +12,6 @@ import (
 	"github.com/ye-dev/multigravity-cli/internal/app"
 	"github.com/ye-dev/multigravity-cli/internal/config"
 	"github.com/ye-dev/multigravity-cli/internal/profile"
-	"github.com/ye-dev/multigravity-cli/internal/shortcut"
 )
 
 // CheckStatus represents the severity/outcome of a diagnostic check
@@ -57,7 +56,7 @@ func Diagnose() (*DiagnosticReport, error) {
 	// 1. Platform Check
 	platform := runtime.GOOS
 	switch platform {
-	case "linux", "darwin", "windows":
+	case "linux", "windows":
 		report.Checks = append(report.Checks, DiagnosticCheck{
 			Name:    "Platform",
 			Status:  StatusOK,
@@ -130,54 +129,6 @@ func Diagnose() (*DiagnosticReport, error) {
 			Message: "Git: Not found in PATH. Worktrees and task diffs will not function properly.",
 		})
 		report.Warnings++
-	}
-
-	// 5. Icon Check (macOS)
-	if platform == "darwin" {
-		if shortcut.HasEmbeddedIcon() {
-			report.Checks = append(report.Checks, DiagnosticCheck{
-				Name:    "Application Icon",
-				Status:  StatusOK,
-				Message: "Application Icon: Embedded (built-in)",
-				Detail:  "embedded://assets/icon.icns",
-			})
-		} else {
-			home, _ := os.UserHomeDir()
-			candidates := []string{
-				"icon.icns",
-				filepath.Join(home, ".local", "share", "multigravity", "icon.icns"),
-			}
-			if exe, err := os.Executable(); err == nil && exe != "" {
-				candidates = append(candidates, filepath.Join(filepath.Dir(exe), "icon.icns"))
-			}
-
-			iconFound := false
-			var checkedPath string
-			for _, p := range candidates {
-				checkedPath = p
-				if _, err := os.Stat(p); err == nil {
-					iconFound = true
-					break
-				}
-			}
-
-			if iconFound {
-				report.Checks = append(report.Checks, DiagnosticCheck{
-					Name:    "Application Icon",
-					Status:  StatusOK,
-					Message: "Application Icon: Found",
-					Detail:  checkedPath,
-				})
-			} else {
-				report.Checks = append(report.Checks, DiagnosticCheck{
-					Name:    "Application Icon",
-					Status:  StatusWarning,
-					Message: fmt.Sprintf("Application Icon: Missing (%s). Shortcuts will have default icons.", checkedPath),
-					Detail:  checkedPath,
-				})
-				report.Warnings++
-			}
-		}
 	}
 
 	// 5. Base Directory
@@ -366,4 +317,3 @@ func RunDoctor(w io.Writer) (*DiagnosticResult, error) {
 		Warnings: report.Warnings,
 	}, nil
 }
-

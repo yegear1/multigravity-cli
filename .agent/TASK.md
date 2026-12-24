@@ -12,7 +12,7 @@
 - Priority: P2
 - Description: Remove macOS-specific build, CI, documentation, and runtime support.
 - [x] Remove platform-specific paths and installer integration.
-- [ ] Complete regression validation.
+- [x] Complete regression validation with isolated test fixtures.
 
 ---
 

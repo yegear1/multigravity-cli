@@ -133,7 +133,7 @@ Not restricted to phase `99.x`. When releasing `vX.Y.Z`:
   - **Presentation & Perimeter:** `cmd` (Cobra), `tui`, `server` (HTTP REST daemon, SSE, embedded web UI).
   - **Smart Launchers (POSIX Bash & PowerShell):** `multigravity` and `multigravity.ps1` in repo root automatically compile via `go` or dispatch to precompiled binary in `bin/`.
   - **Installation & Automation:** `install.sh`, `install.ps1`, `uninstall.sh`, `uninstall.ps1`, `Makefile`.
-- **Architecture:** Modern Go CLI based on Cobra. Cross-compilation in `Makefile`: Linux and macOS in `amd64` and `arm64`; Windows in `amd64`.
+- **Architecture:** Modern Go CLI based on Cobra. Cross-compilation in `Makefile`: Linux in `amd64` and `arm64`; Windows in `amd64`.
 - **External Dependencies:** Antigravity IDE (or `agy`), Language Server RPC ConnectRPC/HTTPS, `curl`/`tar`/`ps`/`stat` (POSIX), and COM Objects `WScript.Shell` (Windows).
 - **Surface v2.1+:** Profiles, quotas, chats, `doctor`, `serve` (OpenAI/Anthropic gateway and REST API), `dispatch`, `agent`, `worktree`, `workspace`, `login`, `exec`, `snapshot`, `alerts`, `catalog`, `logs`, and native MCP server (`mcp serve`).
 
@@ -151,7 +151,7 @@ Not restricted to phase `99.x`. When releasing `vX.Y.Z`:
 
 1. **Profile Backward Compatibility:** NEVER alter the directory layout of an existing profile in ways that invalidate data already stored in `~/AntigravityProfiles`.
 2. **No Opportunistic Refactoring:** Do not reformat untouched code or rename adjacent files. Keep diffs microscopic and preserve git blame.
-3. **Platform Parity:** Every new CLI feature, flag, or path operation MUST function equivalently on Linux, macOS, and Windows.
+3. **Platform Parity:** Every new CLI feature, flag, or path operation MUST function equivalently on Linux and Windows.
 4. **Data Protection & Concurrency:** Destructive operations (`delete`, `rename`, `clean`) and chat write operations (`ai import`, `ai sync`) MUST actively verify whether the profile is running (`IsProfileRunning`), aborting to prevent SQLite database corruption.
 5. **Absolute Sanitization of Credentials:** Authentication tokens (`jetski-standalone-oauth-token`, `antigravity-oauth-token`, `installation_id`), OS keyring credentials, and active session files MUST NEVER be exported, synced, or linked via symlink across profiles.
 6. **Decoupling for Aggregators & UIs:**

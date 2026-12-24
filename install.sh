@@ -2,8 +2,6 @@
 set -euo pipefail
 
 REPO="${MULTIGRAVITY_REPO:-yegear1/multigravity-cli}"
-BRANCH="${MULTIGRAVITY_BRANCH:-main}"
-RAW="https://raw.githubusercontent.com/$REPO/$BRANCH"
 INSTALL_DIR="/usr/local/bin"
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -12,14 +10,11 @@ abort ()       { echo "Error: $1" >&2; exit 1; }
 
 # ── platform & architecture ──────────────────────────────────────────────────
 case "$(uname -s)" in
-  Darwin)
-    PLATFORM="darwin"
-    ;;
   Linux)
     PLATFORM="linux"
     ;;
   *)
-    abort "unsupported platform. Multigravity currently supports macOS and Linux."
+    abort "unsupported platform. Multigravity currently supports Linux and Windows."
     ;;
 esac
 
@@ -101,12 +96,6 @@ fi
 # Option C: Abort if neither local build nor release binary was installed
 if [ "$INSTALLED" -eq 0 ]; then
   abort "Pre-compiled binary unavailable for ${PLATFORM}-${ARCH} and Go toolchain not found. Please install Go (1.27.1+) or download a binary from https://github.com/$REPO/releases"
-fi
-
-# ── download macOS icon ──────────────────────────────────────────────────────
-if [ "$PLATFORM" = "darwin" ]; then
-  print_step "Downloading icon..."
-  curl -fsSL "$RAW/icon.icns" -o "$INSTALL_DIR/icon.icns"
 fi
 
 echo ""

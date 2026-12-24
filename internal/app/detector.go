@@ -32,26 +32,6 @@ func FindApp() (string, error) {
 	userHome, _ := os.UserHomeDir()
 
 	switch runtime.GOOS {
-	case "darwin":
-		candidates := []string{
-			"/Applications/Antigravity.app",
-			filepath.Join(userHome, "Applications", "Antigravity.app"),
-			"/Applications/Agy.app",
-			filepath.Join(userHome, "Applications", "Agy.app"),
-			"antigravity",
-			"agy",
-			"/usr/local/bin/agy",
-			filepath.Join(userHome, ".local", "bin", "agy"),
-		}
-		for _, c := range candidates {
-			if isExecutableOrApp(c) {
-				return c, nil
-			}
-			if path, err := exec.LookPath(c); err == nil {
-				return path, nil
-			}
-		}
-
 	case "windows":
 		localAppData := os.Getenv("LOCALAPPDATA")
 		progFiles := os.Getenv("PROGRAMFILES")
@@ -126,8 +106,6 @@ func RequireApp() (string, error) {
 	app, err := FindApp()
 	if err != nil {
 		switch runtime.GOOS {
-		case "darwin":
-			return "", fmt.Errorf("Antigravity.app (or 'agy') was not found. Install Antigravity or set MULTIGRAVITY_APP to the app bundle path")
 		case "windows":
 			return "", fmt.Errorf("Antigravity.exe (or agy.exe) not found. Install Antigravity or set MULTIGRAVITY_APP")
 		default:
@@ -217,18 +195,6 @@ func FindAgy() (string, error) {
 	}
 
 	switch runtime.GOOS {
-	case "darwin":
-		candidates := []string{
-			"/usr/local/bin/agy",
-			filepath.Join(userHome, ".local", "bin", "agy"),
-			"/opt/homebrew/bin/agy",
-			"/Applications/Agy.app/Contents/MacOS/agy",
-		}
-		for _, c := range candidates {
-			if isExecutableOrApp(c) {
-				return c, nil
-			}
-		}
 	case "windows":
 		localAppData := os.Getenv("LOCALAPPDATA")
 		progFiles := os.Getenv("PROGRAMFILES")
@@ -274,10 +240,6 @@ func isExecutableOrApp(path string) bool {
 	}
 
 	if info.IsDir() {
-		// On macOS, .app is a directory bundle
-		if runtime.GOOS == "darwin" && filepath.Ext(path) == ".app" {
-			return true
-		}
 		return false
 	}
 

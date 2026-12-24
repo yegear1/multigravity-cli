@@ -7,7 +7,6 @@ abort()       { echo "Error: $1" >&2; exit 1; }
 
 # ── platform ──────────────────────────────────────────────────────────────────
 case "$(uname -s)" in
-  Darwin) PLATFORM="darwin" ;;
   Linux)  PLATFORM="linux"  ;;
   *)      abort "unsupported platform." ;;
 esac
@@ -26,20 +25,11 @@ for dir in "/usr/local/bin" "$USER_HOME/.local/bin" "$HOME/.local/bin"; do
     rm -f "$dir/multigravity"
     REMOVED=$((REMOVED + 1))
   fi
-  if [ "$PLATFORM" = "darwin" ] && [ -f "$dir/icon.icns" ]; then
-    print_step "Removing $dir/icon.icns"
-    rm -f "$dir/icon.icns"
-  fi
+
 done
 
 # ── desktop shortcuts ─────────────────────────────────────────────────────────
-if [ "$PLATFORM" = "darwin" ]; then
-  for shortcut in "$HOME/Applications"/Multigravity\ *.app; do
-    [ -d "$shortcut" ] || continue
-    print_step "Removing shortcut: $shortcut"
-    rm -rf "$shortcut"
-  done
-elif [ "$PLATFORM" = "linux" ]; then
+if [ "$PLATFORM" = "linux" ]; then
   for entry in "$HOME/.local/share/applications"/multigravity-*.desktop; do
     [ -f "$entry" ] || continue
     print_step "Removing desktop entry: $entry"

@@ -82,7 +82,6 @@ func BuildEnrichedPATHForProfile(basePath, hostHome, currentProfile string) stri
 			"/usr/local/go/bin",
 			"/opt/go/bin",
 			filepath.Join(hostHome, ".local", "go", "bin"),
-			"/opt/homebrew/bin",
 			"/usr/local/bin",
 		}
 		if pnpmHome := os.Getenv("PNPM_HOME"); pnpmHome != "" {
@@ -418,10 +417,6 @@ func GetGlobalCompilerCacheDir() string {
 			return filepath.Join(localAppData, "Mozilla", "sccache")
 		}
 		return filepath.Join(hostHome, "AppData", "Local", "Mozilla", "sccache")
-	}
-
-	if runtime.GOOS == "darwin" {
-		return filepath.Join(hostHome, "Library", "Caches", "Mozilla.sccache")
 	}
 
 	// Linux / BSD / XDG

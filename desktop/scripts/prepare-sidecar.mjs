@@ -22,10 +22,9 @@ function detectTargetTriple() {
 
 function mapGoTarget(triple) {
 	const isWindows = triple.includes('windows');
-	const isDarwin = triple.includes('apple-darwin');
 	const isLinux = triple.includes('linux');
 
-	const goos = isWindows ? 'windows' : isDarwin ? 'darwin' : isLinux ? 'linux' : null;
+	const goos = isWindows ? 'windows' : isLinux ? 'linux' : null;
 	const goarch = triple.startsWith('x86_64-')
 		? 'amd64'
 		: triple.startsWith('aarch64-')
@@ -74,7 +73,6 @@ if (goBin) {
 	const prebuilt = join(repoRoot, 'bin', `multigravity${ext}`);
 	const hostMatches =
 		(process.platform === 'win32' && goos === 'windows') ||
-		(process.platform === 'darwin' && goos === 'darwin') ||
 		(process.platform === 'linux' && goos === 'linux');
 	if (hostMatches && existsSync(prebuilt)) {
 		console.log(`Go not found; copying prebuilt sidecar ${prebuilt} -> ${outFile}`);

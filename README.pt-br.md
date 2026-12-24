@@ -11,7 +11,7 @@ Orquestre agentes autônomos de código, compartilhe e balanceie cotas de IA ent
 [![Repositório GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/yegear1/multigravity-cli)
 [![Perfil GitHub](https://img.shields.io/badge/GitHub-Profile-lightgrey?logo=github)](https://github.com/yegear1)
 [![Licença: MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-yellow.svg)](LICENSE)
-[![Plataformas](https://img.shields.io/badge/plataforma-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)](#instalação)
+[![Plataformas](https://img.shields.io/badge/plataforma-Linux%20%7C%20Windows-lightgrey)](#instalação)
 [![Showcase e Onboarding Interativo](https://img.shields.io/badge/Showcase-Demo%20ao%20Vivo-6366f1?logo=googlechrome&logoColor=white)](https://yegear1.github.io/multigravity-cli/)
 
 > 🌐 **Showcase e Onboarding Interativo:** Confira nossa landing page visual com simulador de terminal em tempo real, guia por sistema operacional e calculadora de economia de disco em **[yegear1.github.io/multigravity-cli](https://yegear1.github.io/multigravity-cli/)**.
@@ -20,7 +20,7 @@ Orquestre agentes autônomos de código, compartilhe e balanceie cotas de IA ent
 
 ## Instalação
 
-**macOS / Linux**
+**Linux**
 
 ```bash
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/yegear1/multigravity-cli/main/install.sh)"
@@ -57,7 +57,6 @@ Cada perfil recebe automaticamente um atalho executável integrado ao sistema op
 
 | Plataforma | Localização do Atalho |
 |------------|-----------------------|
-| macOS      | `~/Applications/Multigravity <nome>.app` |
 | Windows    | Menu Iniciar → Programas |
 | Linux      | `~/.local/share/applications/multigravity-<nome>.desktop` |
 
@@ -71,7 +70,7 @@ Cada perfil recebe automaticamente um atalho executável integrado ao sistema op
 - **Visualizador Web de Diffs Integrado:** Painel web de tarefas (`/ui/tasks`) e visualizador de diffs lado a lado/unificado (`/ui/tasks/:id/diff`) embutidos diretamente no binário Go, sem dependências externas.
 - **Inteligência de Workspaces e Repositórios:** Mapeamento automático de projetos, branches ativas e identificação de qual perfil detém determinado diretório (`multigravity workspace`).
 - **Menu TUI Interativo:** Execute `multigravity` sem argumentos em um terminal interativo para abrir uma interface rápida de seleção com indicadores de status ao vivo (`● em execução` / `○ ocioso`).
-- **Pronto para Antigravity 2.0 (`agy`):** Detecta nativamente os binários `antigravity` e `agy` em Linux, macOS e Windows.
+- **Pronto para Antigravity 2.0 (`agy`):** Detecta nativamente os binários `antigravity` e `agy` em Linux e Windows.
 - **Perfis Auth-Only Ultraleves:** Crie perfis em segundos com extensões e preferências compartilhadas do host com apenas ~2 MB de consumo de disco (`--auth-only` / `--shared`).
 - **Temas Visuais de Janela:** Atribua cores distintas na barra de título e no workbench por perfil (`--color` ou `multigravity color`) para nunca confundir janelas pessoais com as do trabalho.
 - **Dotfiles de Dev Preservados:** Os arquivos `.gitconfig` e chaves `~/.ssh` da sua máquina são vinculados automaticamente nos perfis isolados (com opção `--isolated-dotfiles`).
@@ -660,7 +659,7 @@ Siga as instruções exibidas para adicionar ao seu `.zshrc`, `.bashrc` ou `$PRO
 
 ## Desinstalação
 
-**macOS / Linux**
+**Linux**
 
 ```bash
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/yegear1/multigravity-cli/main/uninstall.sh)"

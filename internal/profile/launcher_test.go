@@ -42,11 +42,7 @@ func TestBuildLaunchCommand(t *testing.T) {
 
 	// Verify arguments
 	cmdArgsStr := strings.Join(cmd.Args, " ")
-	if runtime.GOOS == "darwin" {
-		if !strings.Contains(cmdArgsStr, "-n") || !strings.Contains(cmdArgsStr, "--args") {
-			t.Errorf("expected darwin open -n --args, got: %s", cmdArgsStr)
-		}
-	} else if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" {
 		if !strings.Contains(cmdArgsStr, "--user-data-dir") || !strings.Contains(cmdArgsStr, "--extensions-dir") {
 			t.Errorf("expected canonical electron flags, got: %s", cmdArgsStr)
 		}
@@ -78,7 +74,7 @@ func TestBuildLaunchCommand(t *testing.T) {
 		}
 	}
 
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" {
 		expectedXDG := filepath.Join(profileDir, ".config")
 		if envMap["XDG_CONFIG_HOME"] != expectedXDG {
 			t.Errorf("expected XDG_CONFIG_HOME=%s, got %s", expectedXDG, envMap["XDG_CONFIG_HOME"])

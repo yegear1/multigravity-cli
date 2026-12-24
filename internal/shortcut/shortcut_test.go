@@ -77,49 +77,6 @@ func TestCreateAndRemoveShortcutLinux(t *testing.T) {
 	}
 }
 
-func TestCreateAndRemoveShortcutDarwin(t *testing.T) {
-	tmpDir := t.TempDir()
-	customMacAppDir = filepath.Join(tmpDir, "Applications")
-	customSelfExecutable = "/usr/local/bin/multigravity"
-	defer func() {
-		customMacAppDir = ""
-		customSelfExecutable = ""
-	}()
-
-	profile := "mac-dev"
-	if err := createShortcutDarwin(profile); err != nil {
-		t.Fatalf("failed to create darwin shortcut: %v", err)
-	}
-
-	appDir := filepath.Join(customMacAppDir, "Multigravity mac-dev.app")
-	runScript := filepath.Join(appDir, "Contents", "MacOS", "run")
-	infoPlist := filepath.Join(appDir, "Contents", "Info.plist")
-	iconFile := filepath.Join(appDir, "Contents", "Resources", "icon.icns")
-
-	if _, err := os.Stat(runScript); err != nil {
-		t.Fatalf("run script not found: %v", err)
-	}
-	if _, err := os.Stat(infoPlist); err != nil {
-		t.Fatalf("Info.plist not found: %v", err)
-	}
-	iconStat, err := os.Stat(iconFile)
-	if err != nil {
-		t.Fatalf("app bundle icon.icns not found: %v", err)
-	}
-	if iconStat.Size() != int64(len(GetIconICNS())) {
-		t.Errorf("expected icon size %d, got %d", len(GetIconICNS()), iconStat.Size())
-	}
-
-	// Remove shortcut
-	if err := removeShortcutDarwin(profile); err != nil {
-		t.Fatalf("failed to remove darwin shortcut: %v", err)
-	}
-
-	if _, err := os.Stat(appDir); !os.IsNotExist(err) {
-		t.Errorf("app bundle should be deleted")
-	}
-}
-
 func TestCreateShortcutInvalidName(t *testing.T) {
 	if err := CreateShortcut("invalid name with spaces"); err == nil {
 		t.Errorf("expected error for invalid profile name")
@@ -129,9 +86,6 @@ func TestCreateShortcutInvalidName(t *testing.T) {
 func TestEmbeddedIcons(t *testing.T) {
 	if !HasEmbeddedIcon() {
 		t.Fatalf("expected HasEmbeddedIcon to be true")
-	}
-	if len(GetIconICNS()) == 0 {
-		t.Errorf("expected embedded icon.icns to have content")
 	}
 	if len(GetIconPNG()) == 0 {
 		t.Errorf("expected embedded icon.png to have content")

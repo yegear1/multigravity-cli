@@ -11,7 +11,7 @@ Orchestrate autonomous coding agents, pool and failover AI quotas automatically 
 [![GitHub repository](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/yegear1/multigravity-cli)
 [![GitHub profile](https://img.shields.io/badge/GitHub-Profile-lightgrey?logo=github)](https://github.com/yegear1)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)](#install)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey)](#install)
 [![Showcase & Interactive Onboarding](https://img.shields.io/badge/Showcase-Live%20Demo-6366f1?logo=googlechrome&logoColor=white)](https://yegear1.github.io/multigravity-cli/)
 
 > 🌐 **Interactive Showcase & Onboarding:** Check out our visual landing page with a live interactive terminal simulator, OS step-by-step guides, and disk footprint calculator at **[yegear1.github.io/multigravity-cli](https://yegear1.github.io/multigravity-cli/)**.
@@ -20,7 +20,7 @@ Orchestrate autonomous coding agents, pool and failover AI quotas automatically 
 
 ## Install
 
-**macOS / Linux**
+**Linux**
 
 ```bash
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/yegear1/multigravity-cli/main/install.sh)"
@@ -57,7 +57,6 @@ Each profile gets an automatic clickable desktop launcher:
 
 | Platform | Location |
 |----------|----------|
-| macOS    | `~/Applications/Multigravity <name>.app` |
 | Windows  | Start Menu → Programs |
 | Linux    | `~/.local/share/applications/multigravity-<name>.desktop` |
 
@@ -71,7 +70,7 @@ Each profile gets an automatic clickable desktop launcher:
 - **Embedded Web Diff Visualizer:** Built-in web dashboard (`/ui/tasks`) and side-by-side/unified diff viewer (`/ui/tasks/:id/diff`) packaged directly into the Go binary with zero external dependencies.
 - **Workspace & Repository Intelligence:** Auto-detects mapped projects, active Git branches, and running profile associations (`multigravity workspace`).
 - **Interactive TUI:** Run `multigravity` without arguments in an interactive terminal for a quick-select menu with live status indicators.
-- **Antigravity 2.0 (`agy`) Ready:** Seamlessly detects both `antigravity` and `agy` binaries across Linux, macOS, and Windows.
+- **Antigravity 2.0 (`agy`) Ready:** Seamlessly detects both `antigravity` and `agy` binaries across Linux and Windows.
 - **Auth-Only Lean Profiles:** Create profiles in seconds with shared host extensions and settings for just ~2 MB disk footprint (`--auth-only` / `--shared`).
 - **Visual Window Theming:** Assign distinctive window/workbench colors per profile (`--color` or `multigravity color`) so you never confuse work and personal windows.
 - **Dev Dotfiles Symlinked:** Host `.gitconfig` and `~/.ssh` keys are linked into isolated profiles by default, ensuring Git commits and SSH authentication work out of the box (with `--isolated-dotfiles` opt-out).
@@ -660,7 +659,7 @@ Follow the instructions to add it to your `.zshrc`, `.bashrc`, or PowerShell `$P
 
 ## Uninstall
 
-**macOS / Linux**
+**Linux**
 
 ```bash
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/yegear1/multigravity-cli/main/uninstall.sh)"

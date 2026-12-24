@@ -11,19 +11,11 @@ import (
 	"github.com/ye-dev/multigravity-cli/internal/config"
 )
 
-//go:embed assets/icon.icns
-var defaultIconICNS []byte
-
 //go:embed assets/icon.png
 var defaultIconPNG []byte
 
 //go:embed assets/icon.ico
 var defaultIconICO []byte
-
-// GetIconICNS returns the embedded macOS icon bytes
-func GetIconICNS() []byte {
-	return defaultIconICNS
-}
 
 // GetIconPNG returns the embedded Linux icon bytes
 func GetIconPNG() []byte {
@@ -37,23 +29,21 @@ func GetIconICO() []byte {
 
 // HasEmbeddedIcon returns true if default icon assets are embedded
 func HasEmbeddedIcon() bool {
-	return len(defaultIconICNS) > 0 || len(defaultIconPNG) > 0 || len(defaultIconICO) > 0
+	return len(defaultIconPNG) > 0 || len(defaultIconICO) > 0
 }
 
 var (
 	// customPaths for testing overrides
 	customLinuxLauncherDir string
 	customLinuxDesktopDir  string
-	customMacAppDir        string
 	customWinStartMenuDir  string
 	customSelfExecutable   string
 )
 
 // SetCustomDirs allows tests to redirect shortcut generation to temporary directories
-func SetCustomDirs(linuxLauncher, linuxDesktop, macApp, winStart string) {
+func SetCustomDirs(linuxLauncher, linuxDesktop, _ string, winStart string) {
 	customLinuxLauncherDir = linuxLauncher
 	customLinuxDesktopDir = linuxDesktop
-	customMacAppDir = macApp
 	customWinStartMenuDir = winStart
 }
 
@@ -85,8 +75,6 @@ func CreateShortcut(profile string) error {
 	}
 
 	switch runtime.GOOS {
-	case "darwin":
-		return createShortcutDarwin(profile)
 	case "windows":
 		return createShortcutWindows(profile)
 	default: // linux, freebsd, etc.
@@ -97,8 +85,6 @@ func CreateShortcut(profile string) error {
 // RemoveShortcut removes the desktop shortcut / launcher for the given profile
 func RemoveShortcut(profile string) error {
 	switch runtime.GOOS {
-	case "darwin":
-		return removeShortcutDarwin(profile)
 	case "windows":
 		return removeShortcutWindows(profile)
 	default:
@@ -152,17 +138,6 @@ func EnsureLinuxIcon() (string, error) {
 		return "", err
 	}
 	return target, nil
-}
-
-func macApplicationsDir() string {
-	if customMacAppDir != "" {
-		return customMacAppDir
-	}
-	if env := os.Getenv("MULTIGRAVITY_TEST_SHORTCUTS_DIR"); env != "" {
-		return filepath.Join(env, "Applications")
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Applications")
 }
 
 func windowsStartMenuDir() string {
@@ -276,76 +251,6 @@ func removeShortcutLinux(profile string) error {
 	if _, err := os.Stat(desktopPath); err == nil {
 		if err := os.Remove(desktopPath); err == nil {
 			fmt.Printf("Removed shortcut: %s\n", desktopPath)
-		}
-	}
-	return nil
-}
-
-func createShortcutDarwin(profile string) error {
-	appDir := filepath.Join(macApplicationsDir(), fmt.Sprintf("Multigravity %s.app", profile))
-	macosDir := filepath.Join(appDir, "Contents", "MacOS")
-	resDir := filepath.Join(appDir, "Contents", "Resources")
-
-	if err := os.MkdirAll(macosDir, 0755); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(resDir, 0755); err != nil {
-		return err
-	}
-
-	iconPath := filepath.Join(resDir, "icon.icns")
-	if len(defaultIconICNS) > 0 {
-		if err := os.WriteFile(iconPath, defaultIconICNS, 0644); err != nil {
-			return fmt.Errorf("failed to write app bundle icon: %w", err)
-		}
-	}
-
-	runScript := filepath.Join(macosDir, "run")
-	launcherBin := GetMultigravityBinary()
-	baseDir := config.GetMultigravityHome()
-
-	content := fmt.Sprintf(`#!/usr/bin/env bash
-export MULTIGRAVITY_HOME=%q
-exec %q %q "$@"
-`, baseDir, launcherBin, profile)
-
-	if err := os.WriteFile(runScript, []byte(content), 0755); err != nil {
-		return err
-	}
-
-	plistPath := filepath.Join(appDir, "Contents", "Info.plist")
-	plistContent := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-"http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleExecutable</key>
-  <string>run</string>
-  <key>CFBundleIconFile</key>
-  <string>icon</string>
-  <key>CFBundleIdentifier</key>
-  <string>com.multigravity.profile.%s</string>
-  <key>CFBundleName</key>
-  <string>Multigravity %s</string>
-  <key>CFBundlePackageType</key>
-  <string>APPL</string>
-</dict>
-</plist>
-`, profile, profile)
-
-	if err := os.WriteFile(plistPath, []byte(plistContent), 0644); err != nil {
-		return err
-	}
-
-	fmt.Printf("Shortcut created: %s\n", appDir)
-	return nil
-}
-
-func removeShortcutDarwin(profile string) error {
-	appDir := filepath.Join(macApplicationsDir(), fmt.Sprintf("Multigravity %s.app", profile))
-	if _, err := os.Stat(appDir); err == nil {
-		if err := os.RemoveAll(appDir); err == nil {
-			fmt.Printf("Removed shortcut: %s\n", appDir)
 		}
 	}
 	return nil

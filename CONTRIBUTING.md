@@ -8,7 +8,7 @@ Before contributing code, please note the key invariants governing this project:
 
 1. **Profile Backward Compatibility:** Never alter the filesystem layout or database schema of an existing profile in ways that invalidate data already stored in `~/AntigravityProfiles`.
 2. **Secrets & Security Isolation:** Never export, synchronize, or symlink active OAuth tokens (`jetski-standalone-oauth-token`, `antigravity-oauth-token`), OS keyring credentials, or session cookies across profiles.
-3. **Platform Parity:** Every CLI command, flag, and path operation must work consistently across Linux, macOS, and Windows.
+3. **Platform Parity:** Every CLI command, flag, and path operation must work consistently across Linux and Windows.
 4. **Machine-Readable Contracts:** Telemetry, query, and management commands (`list`, `quota`, `doctor`, `ai list`, `workspace`, etc.) must provide structured `--json` output for external aggregators, MCP clients, and desktop frontends.
 5. **Decoupled Architecture:** Business logic under `internal/` must remain cleanly decoupled from terminal presentation (ANSI colors, interactive prompts) so routines can be safely invoked by CLI, REST daemon, SSE streams, or MCP tools.
 
@@ -21,7 +21,7 @@ Before contributing code, please note the key invariants governing this project:
 - **Go 1.27.1+** declared in `go.mod`
 - **Git**
 - **Make** (optional, recommended for build automation)
-- **Bash / POSIX shell** (Linux/macOS) or **PowerShell** (Windows)
+- **Bash / POSIX shell** (Linux) or **PowerShell** (Windows)
 
 ### Building Locally
 
