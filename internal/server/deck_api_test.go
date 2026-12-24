@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -489,6 +490,9 @@ func TestAgentSessionWSSeenReportAndHandoff(t *testing.T) {
 	var capturedOpts []agent.CreateSessionOptions
 	restore := agent.SetTestHooks(func(opts agent.CreateSessionOptions) *exec.Cmd {
 		capturedOpts = append(capturedOpts, opts)
+		if runtime.GOOS == "windows" {
+			return exec.Command("powershell", "-NoLogo", "-NoProfile", "-Command", "[Console]::Write('ready> '); while ($null -ne ($line = [Console]::ReadLine())) { [Console]::WriteLine($line) }")
+		}
 		return exec.Command("sh", "-c", "trap 'exit 0' INT TERM; printf 'ready> '; cat")
 	})
 	defer restore()
@@ -852,7 +856,12 @@ func TestHubListDeleteAndSSEInit(t *testing.T) {
 		t.Fatalf("startHubEmbedProxy failed: %v", err)
 	}
 
-	cmd := exec.Command("sh", "-c", "sleep 30")
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd", "/c", "ping -n 30 127.0.0.1 >nul")
+	} else {
+		cmd = exec.Command("sh", "-c", "sleep 30")
+	}
 	if err := cmd.Start(); err != nil {
 		shutdownHubServer(embedSrv)
 		t.Fatalf("start mock hub process: %v", err)
@@ -1059,5 +1068,118 @@ func TestScanHubOutputAndSanitize(t *testing.T) {
 	}
 	if !strings.HasSuffix(longTail.String(), "auth required") {
 		t.Fatalf("expected tail to keep final diagnostic line, got %q", longTail.String())
+	}
+}
+
+func TestWaitForHubURLFallbackAndPriority(t *testing.T) {
+	// 1. Silent stdout on Windows: HTTP probe detects live hub after grace period.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("<!doctype html><title>Antigravity</title>"))
+	}))
+	defer srv.Close()
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatalf("parse test server url: %v", err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatalf("parse test server port: %v", err)
+	}
+
+	got, err := waitForHubURL(
+		context.Background(),
+		port,
+		make(chan string),
+		make(chan struct{}),
+		2*time.Second,
+		20*time.Millisecond,
+		60*time.Millisecond,
+		probeHubHTTP,
+	)
+	if err != nil {
+		t.Fatalf("expected fallback HTTP probe to succeed, got err=%v", err)
+	}
+	want := fmt.Sprintf("http://127.0.0.1:%d/", port)
+	if got != want {
+		t.Fatalf("fallback URL = %q, want %q", got, want)
+	}
+
+	// 2. Printed URL (with #t= token) wins over fallback probe during grace window.
+	urlCh := make(chan string, 1)
+	go func() {
+		time.Sleep(35 * time.Millisecond)
+		urlCh <- fmt.Sprintf("http://127.0.0.1:%d/#t=secret-token", port)
+	}()
+	gotPrinted, err := waitForHubURL(
+		context.Background(),
+		port,
+		urlCh,
+		make(chan struct{}),
+		2*time.Second,
+		15*time.Millisecond,
+		150*time.Millisecond,
+		probeHubHTTP,
+	)
+	if err != nil {
+		t.Fatalf("expected printed URL to win, got err=%v", err)
+	}
+	if !strings.HasSuffix(gotPrinted, "/#t=secret-token") {
+		t.Fatalf("expected printed URL with token fragment, got %q", gotPrinted)
+	}
+
+	// 3. Early exit still returns errHubExited.
+	done := make(chan struct{})
+	close(done)
+	if _, err := waitForHubURL(
+		context.Background(),
+		port,
+		make(chan string),
+		done,
+		2*time.Second,
+		20*time.Millisecond,
+		50*time.Millisecond,
+		func(context.Context, int) bool { return false },
+	); err != errHubExited {
+		t.Fatalf("expected errHubExited, got %v", err)
+	}
+}
+
+func TestHubEmbedProxyRewritesLocationAndCookies(t *testing.T) {
+	gotLoc := rewriteHubLocationHeader("http://localhost:4100/auth/callback?code=1#ok", 4100, 5200)
+	wantLoc := "http://127.0.0.1:5200/auth/callback?code=1#ok"
+	if gotLoc != wantLoc {
+		t.Fatalf("rewriteHubLocationHeader = %q, want %q", gotLoc, wantLoc)
+	}
+
+	gotExt := rewriteHubLocationHeader("https://example.com/login", 4100, 5200)
+	if gotExt != "https://example.com/login" {
+		t.Fatalf("external Location should be untouched, got %q", gotExt)
+	}
+
+	gotCookie := relaxCookieForCrossSiteIframe("session=abc; Path=/; Domain=localhost; HttpOnly; SameSite=Lax")
+	for _, want := range []string{"session=abc", "Path=/", "HttpOnly", "SameSite=None", "Secure"} {
+		if !strings.Contains(gotCookie, want) {
+			t.Fatalf("expected cookie %q to contain %q", gotCookie, want)
+		}
+	}
+	if strings.Contains(strings.ToLower(gotCookie), "domain=") {
+		t.Fatalf("expected Domain= stripped from cookie, got %q", gotCookie)
+	}
+
+	// Trailing URL without newline should still flush via idle timer.
+	pr, pw := io.Pipe()
+	defer pr.Close()
+	defer pw.Close()
+	urlCh := make(chan string, 1)
+	go scanHubOutput(pr, urlCh, &hubOutputTail{})
+	_, _ = io.WriteString(pw, "http://127.0.0.1:4321/#t=no-newline-token")
+	select {
+	case gotURL := <-urlCh:
+		if gotURL != "http://127.0.0.1:4321/#t=no-newline-token" {
+			t.Fatalf("flushed URL = %q, want trailing token URL", gotURL)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for idle-flushed hub URL without newline")
 	}
 }

@@ -24,6 +24,8 @@
 	const fleet = getFleet();
 
 	let iframeKey = $state(0);
+	let iframeLoaded = $state(false);
+	let iframeSlow = $state(false);
 
 	const iframeSrc = $derived(hub.embed_url || hub.url);
 	const quota = $derived(fleet.quotaMap.get(hub.profile));
@@ -32,6 +34,17 @@
 	const showQuotaBanner = $derived(Boolean(quota?.exhausted || quota?.low));
 	const isExhausted = $derived(Boolean(quota?.exhausted));
 	const folderName = $derived(hub.cwd ? pathBasename(hub.cwd) : '');
+
+	$effect(() => {
+		const _src = iframeSrc;
+		const _key = iframeKey;
+		iframeLoaded = false;
+		iframeSlow = false;
+		const timer = setTimeout(() => {
+			if (!iframeLoaded) iframeSlow = true;
+		}, 8000);
+		return () => clearTimeout(timer);
+	});
 
 	function reloadFrame() {
 		iframeKey += 1;
@@ -196,7 +209,45 @@
 				title="Antigravity — {hub.profile}"
 				class="h-full w-full border-0 bg-canvas"
 				allow="clipboard-read; clipboard-write"
+				onload={() => {
+					iframeLoaded = true;
+					iframeSlow = false;
+				}}
 			></iframe>
 		{/key}
+		{#if !iframeLoaded && iframeSlow}
+			<div
+				class="absolute inset-0 grid place-items-center bg-canvas/95 p-6 text-center"
+				role="status"
+			>
+				<div class="max-w-sm space-y-3 rounded-lg border border-border bg-card p-5">
+					<p class="text-sm font-medium text-foreground">
+						A interface Antigravity está demorando para responder.
+					</p>
+					<p class="text-xs text-muted-foreground">
+						Se a tela permanecer em branco, recarregue o quadro ou abra diretamente no navegador
+						externo.
+					</p>
+					<div class="flex flex-wrap items-center justify-center gap-2">
+						<button
+							type="button"
+							onclick={reloadFrame}
+							class="inline-flex items-center gap-1 rounded-md border border-border bg-surface-raised px-3 py-1.5 text-xs font-medium text-foreground hover:bg-hover tactile-press"
+						>
+							<RefreshCw class="size-3" aria-hidden="true" />
+							<span>Recarregar</span>
+						</button>
+						<button
+							type="button"
+							onclick={() => void openExternalUrl(hub.url)}
+							class="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 tactile-press"
+						>
+							<ExternalLink class="size-3" aria-hidden="true" />
+							<span>Abrir externo</span>
+						</button>
+					</div>
+				</div>
+			</div>
+		{/if}
 	</div>
 </section>

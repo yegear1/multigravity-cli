@@ -29,9 +29,19 @@ import (
 )
 
 const (
-	hubStartupTimeout    = 30 * time.Second
-	hubOutputTailMax     = 2048
-	hubScanOverlapBytes  = 512
+	hubStartupTimeout   = 30 * time.Second
+	hubProbeInterval    = 250 * time.Millisecond
+	hubProbeTimeout     = 500 * time.Millisecond
+	hubFallbackGrace    = 1200 * time.Millisecond
+	hubURLFlushDelay    = 150 * time.Millisecond
+	hubOutputTailMax    = 2048
+	hubScanOverlapBytes = 512
+)
+
+var (
+	errHubExited    = errors.New("agy hub exited before publishing local URL")
+	errHubTimeout   = errors.New("timed out waiting for agy hub local URL")
+	errHubCancelled = errors.New("request cancelled while starting agy hub")
 )
 
 var (
@@ -105,8 +115,32 @@ func extractCompleteHubURL(raw string, atEOF bool) string {
 
 func scanHubOutput(r io.Reader, urlCh chan<- string, tail *hubOutputTail) {
 	buf := make([]byte, 4096)
-	var window string
-	found := false
+	var (
+		mu         sync.Mutex
+		window     string
+		found      bool
+		flushTimer *time.Timer
+	)
+	emit := func(match string) {
+		found = true
+		if flushTimer != nil {
+			flushTimer.Stop()
+			flushTimer = nil
+		}
+		window = ""
+		select {
+		case urlCh <- match:
+		default:
+		}
+	}
+	defer func() {
+		mu.Lock()
+		if flushTimer != nil {
+			flushTimer.Stop()
+			flushTimer = nil
+		}
+		mu.Unlock()
+	}()
 
 	for {
 		n, err := r.Read(buf)
@@ -115,22 +149,36 @@ func scanHubOutput(r io.Reader, urlCh chan<- string, tail *hubOutputTail) {
 			if tail != nil {
 				tail.Write(chunk)
 			}
+			mu.Lock()
 			if !found {
 				window += string(chunk)
 			}
+			mu.Unlock()
 		}
+
+		mu.Lock()
 		if !found && window != "" {
 			if match := extractCompleteHubURL(window, err != nil); match != "" {
-				found = true
-				select {
-				case urlCh <- match:
-				default:
+				emit(match)
+			} else if candidate := extractCompleteHubURL(window, true); candidate != "" {
+				if flushTimer != nil {
+					flushTimer.Stop()
 				}
-				window = ""
+				flushTimer = time.AfterFunc(hubURLFlushDelay, func() {
+					mu.Lock()
+					defer mu.Unlock()
+					if !found && window != "" {
+						if flushed := extractCompleteHubURL(window, true); flushed != "" {
+							emit(flushed)
+						}
+					}
+				})
 			} else if len(window) > hubScanOverlapBytes {
 				window = window[len(window)-hubScanOverlapBytes:]
 			}
 		}
+		mu.Unlock()
+
 		if err != nil {
 			return
 		}
@@ -451,6 +499,65 @@ func setEnvVar(env []string, key, value string) []string {
 	return append(env, entry)
 }
 
+func rewriteHubLocationHeader(location string, targetPort, embedPort int) string {
+	loc := strings.TrimSpace(location)
+	if loc == "" {
+		return location
+	}
+	u, err := url.Parse(loc)
+	if err != nil || !u.IsAbs() {
+		return location
+	}
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if (host == "127.0.0.1" || host == "localhost") && port == strconv.Itoa(targetPort) {
+		u.Scheme = "http"
+		u.Host = "127.0.0.1:" + strconv.Itoa(embedPort)
+		return u.String()
+	}
+	return location
+}
+
+func relaxCookieForCrossSiteIframe(raw string) string {
+	parts := strings.Split(raw, ";")
+	kept := make([]string, 0, len(parts)+1)
+	hasSameSiteNone := false
+	hasSecure := false
+	for i, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" {
+			continue
+		}
+		if i == 0 {
+			kept = append(kept, trimmed)
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		if strings.HasPrefix(lower, "domain=") {
+			continue
+		}
+		if strings.HasPrefix(lower, "samesite=") {
+			val := strings.TrimPrefix(lower, "samesite=")
+			if val == "lax" || val == "strict" {
+				kept = append(kept, "SameSite=None")
+				hasSameSiteNone = true
+				continue
+			}
+			if val == "none" {
+				hasSameSiteNone = true
+			}
+		}
+		if lower == "secure" {
+			hasSecure = true
+		}
+		kept = append(kept, trimmed)
+	}
+	if hasSameSiteNone && !hasSecure {
+		kept = append(kept, "Secure")
+	}
+	return strings.Join(kept, "; ")
+}
+
 func startHubEmbedProxy(targetPort int, rawHubURL string) (int, string, *http.Server, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -458,21 +565,36 @@ func startHubEmbedProxy(targetPort int, rawHubURL string) (int, string, *http.Se
 	}
 	embedPort := ln.Addr().(*net.TCPAddr).Port
 
-	targetURL, err := url.Parse("http://127.0.0.1:" + strconv.Itoa(targetPort))
+	upstreamScheme := "http"
+	embedPath := "/"
+	embedRawQuery := ""
+	embedFragment := ""
+	if parsed, parseErr := url.Parse(strings.TrimSpace(rawHubURL)); parseErr == nil {
+		if strings.EqualFold(parsed.Scheme, "https") {
+			upstreamScheme = "https"
+		}
+		if parsed.Path != "" {
+			embedPath = parsed.Path
+		}
+		embedRawQuery = parsed.RawQuery
+		embedFragment = parsed.Fragment
+	}
+
+	targetURL, err := url.Parse(upstreamScheme + "://127.0.0.1:" + strconv.Itoa(targetPort))
 	if err != nil {
 		_ = ln.Close()
 		return 0, "", nil, fmt.Errorf("failed to parse hub target URL: %w", err)
 	}
 
 	localhostAddr := fmt.Sprintf("localhost:%d", targetPort)
-	localhostOrigin := "http://" + localhostAddr
+	localhostOrigin := upstreamScheme + "://" + localhostAddr
 
 	proxy := httputil.NewSingleHostReverseProxy(targetURL)
 	proxy.Director = nil
 	proxy.FlushInterval = -1
 	proxy.Rewrite = func(pr *httputil.ProxyRequest) {
 		pr.SetURL(targetURL)
-		pr.Out.URL.Scheme = "http"
+		pr.Out.URL.Scheme = upstreamScheme
 		pr.Out.URL.Host = targetURL.Host
 		pr.Out.Host = localhostAddr
 		if pr.In.Header.Get("Origin") != "" {
@@ -480,7 +602,7 @@ func startHubEmbedProxy(targetPort int, rawHubURL string) (int, string, *http.Se
 		}
 		if ref := pr.In.Header.Get("Referer"); ref != "" {
 			if refURL, parseErr := url.Parse(ref); parseErr == nil {
-				refURL.Scheme = "http"
+				refURL.Scheme = upstreamScheme
 				refURL.Host = localhostAddr
 				pr.Out.Header.Set("Referer", refURL.String())
 			} else {
@@ -491,6 +613,8 @@ func startHubEmbedProxy(targetPort int, rawHubURL string) (int, string, *http.Se
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		resp.Header.Del("X-Frame-Options")
 		resp.Header.Del("Cross-Origin-Opener-Policy")
+		resp.Header.Del("Cross-Origin-Embedder-Policy")
+		resp.Header.Del("Cross-Origin-Resource-Policy")
 		if cspValues := resp.Header.Values("Content-Security-Policy"); len(cspValues) > 0 {
 			resp.Header.Del("Content-Security-Policy")
 			for _, v := range cspValues {
@@ -499,14 +623,26 @@ func startHubEmbedProxy(targetPort int, rawHubURL string) (int, string, *http.Se
 				}
 			}
 		}
+		if loc := resp.Header.Get("Location"); loc != "" {
+			resp.Header.Set("Location", rewriteHubLocationHeader(loc, targetPort, embedPort))
+		}
+		if cookies := resp.Header.Values("Set-Cookie"); len(cookies) > 0 {
+			resp.Header.Del("Set-Cookie")
+			for _, c := range cookies {
+				resp.Header.Add("Set-Cookie", relaxCookieForCrossSiteIframe(c))
+			}
+		}
 		return nil
 	}
 
-	fragmentPart := ""
-	if idx := strings.IndexByte(rawHubURL, '#'); idx >= 0 {
-		fragmentPart = rawHubURL[idx:]
+	embedURLObj := &url.URL{
+		Scheme:   "http",
+		Host:     fmt.Sprintf("127.0.0.1:%d", embedPort),
+		Path:     embedPath,
+		RawQuery: embedRawQuery,
+		Fragment: embedFragment,
 	}
-	embedURL := fmt.Sprintf("http://127.0.0.1:%d/%s", embedPort, fragmentPart)
+	embedURL := embedURLObj.String()
 
 	srv := &http.Server{
 		Handler:           proxy,
@@ -568,6 +704,86 @@ func (s *Server) broadcastHubs() {
 
 func (s *Server) handleListHubs(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, s.listHubInstances())
+}
+
+func probeHubHTTP(ctx context.Context, port int) bool {
+	if port <= 0 {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, hubProbeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/", port), nil)
+	if err != nil {
+		return false
+	}
+	req.Host = fmt.Sprintf("localhost:%d", port)
+	client := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	return resp.StatusCode >= 200 && resp.StatusCode < 400
+}
+
+func waitForHubURL(
+	ctx context.Context,
+	port int,
+	urlCh <-chan string,
+	done <-chan struct{},
+	startupTimeout, probeInterval, fallbackGrace time.Duration,
+	probe func(context.Context, int) bool,
+) (string, error) {
+	timer := time.NewTimer(startupTimeout)
+	defer timer.Stop()
+
+	if probe == nil {
+		probe = probeHubHTTP
+	}
+	if probeInterval <= 0 {
+		probeInterval = hubProbeInterval
+	}
+	ticker := time.NewTicker(probeInterval)
+	defer ticker.Stop()
+
+	var graceCh <-chan time.Time
+	var graceTimer *time.Timer
+	defer func() {
+		if graceTimer != nil {
+			graceTimer.Stop()
+		}
+	}()
+
+	for {
+		select {
+		case hubURL := <-urlCh:
+			return hubURL, nil
+		case <-done:
+			return "", errHubExited
+		case <-timer.C:
+			return "", errHubTimeout
+		case <-ctx.Done():
+			return "", errHubCancelled
+		case <-graceCh:
+			return fmt.Sprintf("http://127.0.0.1:%d/", port), nil
+		case <-ticker.C:
+			if graceTimer != nil {
+				continue
+			}
+			if probe(ctx, port) {
+				if fallbackGrace <= 0 {
+					return fmt.Sprintf("http://127.0.0.1:%d/", port), nil
+				}
+				graceTimer = time.NewTimer(fallbackGrace)
+				graceCh = graceTimer.C
+			}
+		}
+	}
 }
 
 func (s *Server) handleProfileHub(w http.ResponseWriter, r *http.Request) {
@@ -682,39 +898,46 @@ func (s *Server) handleProfileHub(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	var hubURL string
-	timer := time.NewTimer(hubStartupTimeout)
-	defer timer.Stop()
-
-	select {
-	case hubURL = <-urlCh:
-	case <-done:
-		select {
-		case <-readDone:
-		case <-time.After(200 * time.Millisecond):
+	hubURL, err := waitForHubURL(
+		r.Context(),
+		port,
+		urlCh,
+		done,
+		hubStartupTimeout,
+		hubProbeInterval,
+		hubFallbackGrace,
+		probeHubHTTP,
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, errHubExited):
+			select {
+			case <-readDone:
+			case <-time.After(200 * time.Millisecond):
+			}
+			msg := errHubExited.Error()
+			if detail := outputTail.String(); detail != "" {
+				msg = fmt.Sprintf("%s (output: %s)", msg, detail)
+			}
+			s.writeError(w, http.StatusInternalServerError, msg)
+			return
+		case errors.Is(err, errHubTimeout):
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			msg := errHubTimeout.Error()
+			if detail := outputTail.String(); detail != "" {
+				msg = fmt.Sprintf("%s (output: %s)", msg, detail)
+			}
+			s.writeError(w, http.StatusGatewayTimeout, msg)
+			return
+		default:
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			s.writeError(w, http.StatusRequestTimeout, errHubCancelled.Error())
+			return
 		}
-		msg := "agy hub exited before publishing local URL"
-		if detail := outputTail.String(); detail != "" {
-			msg = fmt.Sprintf("%s (output: %s)", msg, detail)
-		}
-		s.writeError(w, http.StatusInternalServerError, msg)
-		return
-	case <-timer.C:
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-		msg := "timed out waiting for agy hub local URL"
-		if detail := outputTail.String(); detail != "" {
-			msg = fmt.Sprintf("%s (output: %s)", msg, detail)
-		}
-		s.writeError(w, http.StatusGatewayTimeout, msg)
-		return
-	case <-r.Context().Done():
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-		s.writeError(w, http.StatusRequestTimeout, "request cancelled while starting agy hub")
-		return
 	}
 
 	embedPort, embedURL, embedSrv, err := startHubEmbedProxy(port, hubURL)

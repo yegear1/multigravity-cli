@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -436,7 +437,24 @@ func TestWorktreeDiffOptionsPathsFiltering(t *testing.T) {
 	}
 }
 
+func requireSymlinkSupport(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("ok"), 0644); err != nil {
+		t.Fatalf("failed to create symlink probe target: %v", err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("skipping test: unprivileged symlinks unavailable on Windows: %v", err)
+	}
+}
+
 func TestWorktreeAutoLink(t *testing.T) {
+	requireSymlinkSupport(t)
 	repoDir := initTestRepo(t)
 
 	deps := []string{"node_modules", ".venv", ".cargo", ".cache"}
@@ -665,6 +683,7 @@ func TestConcurrentWorktreeTargetIsolation(t *testing.T) {
 }
 
 func TestLinkGlobalCompilerCache(t *testing.T) {
+	requireSymlinkSupport(t)
 	repoDir := initTestRepo(t)
 
 	// Create repo-level .cache and .sccache

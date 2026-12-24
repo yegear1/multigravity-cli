@@ -157,6 +157,7 @@ func startConPTY(cmd *exec.Cmd, rows, cols uint16) (ptyDevice, error) {
 
 	var siEx windows.StartupInfoEx
 	siEx.Cb = uint32(unsafe.Sizeof(siEx))
+	siEx.Flags = windows.STARTF_USESTDHANDLES
 	siEx.ProcThreadAttributeList = attrList.List()
 
 	cmdArgs := cmd.Args

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -63,6 +64,14 @@ func TestDispatchPlanEndpoints(t *testing.T) {
 	}
 
 	// 1. POST /api/v1/dispatch/plans with 2 subtasks in disjoint worktrees
+	cmdName := "sh"
+	authArgs := []string{"-c", "mkdir -p auth && echo 'auth module' > auth/auth.go && git add -A"}
+	apiArgs := []string{"-c", "mkdir -p api && echo 'api module' > api/api.go && git add -A"}
+	if runtime.GOOS == "windows" {
+		cmdName = "cmd"
+		authArgs = []string{"/c", "mkdir auth && echo auth module> auth\\auth.go && git add -A"}
+		apiArgs = []string{"/c", "mkdir api && echo api module> api\\api.go && git add -A"}
+	}
 	planPayload := dispatch.PlanRequest{
 		PlanID:   "plan-srv-test-1",
 		RepoPath: repoDir,
@@ -71,14 +80,14 @@ func TestDispatchPlanEndpoints(t *testing.T) {
 			{
 				ID:      "task-auth",
 				Profile: "plan-prof-1",
-				Command: "sh",
-				Args:    []string{"-c", "mkdir -p auth && echo 'auth module' > auth/auth.go && git add -A"},
+				Command: cmdName,
+				Args:    authArgs,
 			},
 			{
 				ID:      "task-api",
 				Profile: "plan-prof-2",
-				Command: "sh",
-				Args:    []string{"-c", "mkdir -p api && echo 'api module' > api/api.go && git add -A"},
+				Command: cmdName,
+				Args:    apiArgs,
 			},
 		},
 	}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -932,7 +933,38 @@ func TestSSEActionBroadcastMutations(t *testing.T) {
 	}
 }
 
+func requireSymlinkSupport(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("ok"), 0644); err != nil {
+		t.Fatalf("failed to create symlink probe target: %v", err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("skipping test: unprivileged symlinks unavailable on Windows: %v", err)
+	}
+}
+
 func TestSharingMutationEndpoints(t *testing.T) {
+	requireSymlinkSupport(t)
+	fakeHost := t.TempDir()
+	t.Setenv("REAL_HOME", fakeHost)
+	for _, sub := range []string{
+		filepath.Join(".gemini", "config", "skills"),
+		filepath.Join(".gemini", "config", "plugins"),
+	} {
+		if err := os.MkdirAll(filepath.Join(fakeHost, sub), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(fakeHost, ".gemini", "config", "mcp_config.json"), []byte(`{}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
 	srv, _ := setupTestServer(t)
 
 	// Create a profile to test sharing mutations
@@ -1841,12 +1873,19 @@ func TestAgentServerEndpoints(t *testing.T) {
 	}
 
 	// 2. POST /api/v1/agent/sessions (create session)
-	createReq := strings.NewReader(`{
-		"profile": "srv-agent-prof",
-		"command": "sh",
-		"args": ["-c", "echo 'agent srv ok'; sleep 2"],
-		"gateway_url": "http://127.0.0.1:8989"
-	}`)
+	agentCmd := "sh"
+	agentArgs := []string{"-c", "echo 'agent srv ok'; sleep 2"}
+	if runtime.GOOS == "windows" {
+		agentCmd = "cmd"
+		agentArgs = []string{"/c", "echo agent srv ok& ping -n 3 127.0.0.1 >nul"}
+	}
+	createPayload, _ := json.Marshal(map[string]any{
+		"profile":     "srv-agent-prof",
+		"command":     agentCmd,
+		"args":        agentArgs,
+		"gateway_url": "http://127.0.0.1:8989",
+	})
+	createReq := strings.NewReader(string(createPayload))
 	createResp, err := http.Post(ts.URL+"/api/v1/agent/sessions", "application/json", createReq)
 	if err != nil {
 		t.Fatalf("failed to POST /api/v1/agent/sessions: %v", err)
@@ -1961,11 +2000,17 @@ func TestDispatchEndpoints(t *testing.T) {
 	}
 
 	// 2. POST /api/v1/dispatch/tasks
+	dispatchCmd := "sh"
+	dispatchArgs := []string{"-c", "echo 'server dispatch test ok'; sleep 0.1"}
+	if runtime.GOOS == "windows" {
+		dispatchCmd = "cmd"
+		dispatchArgs = []string{"/c", "echo server dispatch test ok"}
+	}
 	createPayload := map[string]any{
 		"id":      "task-server-test",
 		"profile": "dispatch-prof",
-		"command": "sh",
-		"args":    []string{"-c", "echo 'server dispatch test ok'; sleep 0.1"},
+		"command": dispatchCmd,
+		"args":    dispatchArgs,
 		"prompt":  "test prompt",
 	}
 	bodyBytes, _ := json.Marshal(createPayload)
@@ -1988,8 +2033,22 @@ func TestDispatchEndpoints(t *testing.T) {
 	}
 	taskID := "task-server-test"
 
-	// Wait for task to finish
-	time.Sleep(300 * time.Millisecond)
+	// Wait for task to finish (poll up to 3s for ConPTY exit propagation on Windows).
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		pollResp, pollErr := http.Get(fmt.Sprintf("%s/api/v1/dispatch/tasks/%s", ts.URL, taskID))
+		if pollErr == nil {
+			var pr APIResponse
+			_ = json.NewDecoder(pollResp.Body).Decode(&pr)
+			pollResp.Body.Close()
+			if tm, ok := pr.Data.(map[string]any); ok {
+				if st, _ := tm["status"].(string); st != "" && st != "pending" && st != "running" {
+					break
+				}
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 
 	// 3. GET /api/v1/dispatch/tasks/{id}
 	getResp, err := http.Get(fmt.Sprintf("%s/api/v1/dispatch/tasks/%s", ts.URL, taskID))
