@@ -2,11 +2,16 @@ use serde::Serialize;
 use std::env;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DaemonConfig {
@@ -78,7 +83,8 @@ impl DaemonHandle {
 
         let token = Uuid::new_v4().to_string();
         let base_url = format!("http://127.0.0.1:{port}");
-        let spawn_result = Command::new(&bin_path)
+        let mut command = Command::new(&bin_path);
+        command
             .args([
                 "serve",
                 "--host",
@@ -90,8 +96,12 @@ impl DaemonHandle {
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let spawn_result = command.spawn();
 
         match spawn_result {
             Ok(mut child) => {
@@ -169,6 +179,35 @@ fn find_multigravity_binary() -> Option<PathBuf> {
         "multigravity"
     };
 
+    // Prefer the sidecar bundled right next to the installed desktop executable
+    // (Tauri strips the target triple suffix on install, and keeps it in dev builds).
+    if let Ok(exe_path) = env::current_exe() {
+        if let Some(parent) = exe_path.parent() {
+            let sibling = parent.join(bin_name);
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+            if let Ok(entries) = std::fs::read_dir(parent) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if !path.is_file() {
+                        continue;
+                    }
+                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                        let matches_sidecar = if cfg!(windows) {
+                            name.starts_with("multigravity-") && name.ends_with(".exe")
+                        } else {
+                            name.starts_with("multigravity-")
+                        };
+                        if matches_sidecar {
+                            return Some(path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let candidates = [
         PathBuf::from("../../bin").join(bin_name),
         PathBuf::from("../bin").join(bin_name),
@@ -178,15 +217,6 @@ fn find_multigravity_binary() -> Option<PathBuf> {
     for candidate in candidates {
         if candidate.is_file() {
             return Some(candidate.canonicalize().unwrap_or(candidate));
-        }
-    }
-
-    if let Ok(exe_path) = env::current_exe() {
-        if let Some(parent) = exe_path.parent() {
-            let sibling = parent.join(bin_name);
-            if sibling.is_file() {
-                return Some(sibling);
-            }
         }
     }
 

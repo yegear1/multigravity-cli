@@ -4,9 +4,9 @@
 	"version": "0.1.0",
 	"identifier": "dev.yegear.multigravity.desktop",
 	"build": {
-		"beforeDevCommand": "pnpm dev",
+		"beforeDevCommand": "pnpm prepare:sidecar && pnpm dev",
 		"devUrl": "http://localhost:5173",
-		"beforeBuildCommand": "pnpm build",
+		"beforeBuildCommand": "pnpm prepare:sidecar && pnpm build",
 		"frontendDist": "../build"
 	},
 	"app": {
@@ -29,6 +29,7 @@
 	"bundle": {
 		"active": true,
 		"targets": "all",
+		"externalBin": ["binaries/multigravity"],
 		"icon": [
 			"icons/32x32.png",
 			"icons/128x128.png",
