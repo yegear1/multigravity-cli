@@ -1,8 +1,8 @@
 {
 	"$schema": "https://schema.tauri.app/config/2",
-	"productName": "MultiGravity Deck",
+	"productName": "MultiGravity Desktop",
 	"version": "0.1.0",
-	"identifier": "dev.yegear.multigravity.deck",
+	"identifier": "dev.yegear.multigravity.desktop",
 	"build": {
 		"beforeDevCommand": "pnpm dev",
 		"devUrl": "http://localhost:5173",
@@ -13,7 +13,7 @@
 		"windows": [
 			{
 				"label": "main",
-				"title": "MultiGravity Deck",
+				"title": "MultiGravity Desktop",
 				"width": 1440,
 				"height": 900,
 				"minWidth": 960,

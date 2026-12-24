@@ -132,7 +132,7 @@ pub fn run() {
             open_popout_hub_window
         ])
         .build(tauri::generate_context!())
-        .expect("error while building MultiGravity Deck application");
+        .expect("error while building MultiGravity Desktop application");
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {

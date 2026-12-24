@@ -1,12 +1,12 @@
 [package]
-name = "multigravity-deck"
+name = "multigravity-desktop"
 version = "0.1.0"
-description = "MultiGravity Deck — Tactile desktop control deck for Antigravity IDE profiles and agy agent sessions"
+description = "MultiGravity Desktop — Tactile desktop orchestrator for Antigravity profiles and agy sessions"
 authors = ["yegear1"]
 edition = "2021"
 
 [lib]
-name = "multigravity_deck_lib"
+name = "multigravity_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

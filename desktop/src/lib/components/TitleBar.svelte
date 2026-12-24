@@ -45,7 +45,7 @@
 		<div class="flex items-center gap-2 pointer-events-none">
 			<Layers class="size-4 text-primary" aria-hidden="true" />
 			<span class="text-xs font-semibold tracking-tight text-foreground">
-				{popoutTitle ?? 'MultiGravity Deck'}
+				{popoutTitle ?? 'MultiGravity Desktop'}
 			</span>
 		</div>
 		{#if !popoutTitle}

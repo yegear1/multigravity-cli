@@ -43,7 +43,7 @@ import type {
 
 const DEFAULT_DECK: DeckLayout = {
 	id: 'default',
-	name: 'Deck Principal',
+	name: 'Principal',
 	mode: 'dashboard',
 	session_ids: [],
 	projects: []
@@ -168,9 +168,9 @@ export class FleetState {
 	async init(): Promise<void> {
 		this.loading = true;
 		try {
-			const savedEco = globalThis.localStorage?.getItem('mg-deck-eco');
+			const savedEco = globalThis.localStorage?.getItem('mg-desktop-eco');
 			if (savedEco === '1') this.ecoMode = true;
-			const savedProjects = globalThis.localStorage?.getItem('mg-deck-projects');
+			const savedProjects = globalThis.localStorage?.getItem('mg-desktop-projects');
 			if (savedProjects) {
 				const parsed = JSON.parse(savedProjects);
 				if (Array.isArray(parsed)) this.extraProjects = parsed;
@@ -298,7 +298,7 @@ export class FleetState {
 	setEcoMode(enabled: boolean): void {
 		this.ecoMode = enabled;
 		try {
-			globalThis.localStorage?.setItem('mg-deck-eco', enabled ? '1' : '0');
+			globalThis.localStorage?.setItem('mg-desktop-eco', enabled ? '1' : '0');
 		} catch {
 			// Ignore storage failures
 		}
@@ -350,7 +350,7 @@ export class FleetState {
 		if (!this.extraProjects.includes(picked)) {
 			this.extraProjects = [...this.extraProjects, picked];
 			try {
-				globalThis.localStorage?.setItem('mg-deck-projects', JSON.stringify(this.extraProjects));
+				globalThis.localStorage?.setItem('mg-desktop-projects', JSON.stringify(this.extraProjects));
 			} catch {
 				// Ignore storage errors
 			}
