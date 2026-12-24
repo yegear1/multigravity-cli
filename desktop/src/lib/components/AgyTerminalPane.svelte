@@ -33,23 +33,44 @@
 	const attention = $derived(resolveSessionAttention(session, fleet.quotaMap));
 	const best = $derived(fleet.bestCandidate(session.profile));
 
+	function resolveTokenColor(varName: string): string | undefined {
+		const raw = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+		if (!raw) return undefined;
+		const canvas = document.createElement('canvas');
+		canvas.width = 1;
+		canvas.height = 1;
+		const ctx = canvas.getContext('2d');
+		if (!ctx) return undefined;
+		ctx.clearRect(0, 0, 1, 1);
+		ctx.fillStyle = raw;
+		ctx.fillRect(0, 0, 1, 1);
+		const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+		if (a === 0) return undefined;
+		const toHex = (n: number) => n.toString(16).padStart(2, '0');
+		return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+	}
+
 	function readTerminalTheme() {
-		const css = getComputedStyle(document.documentElement);
-		const read = (name: string) => css.getPropertyValue(name).trim() || undefined;
 		return {
-			background: read('--canvas'),
-			foreground: read('--ink'),
-			cursor: read('--accent'),
-			selectionBackground: read('--selection-bg'),
-			selectionForeground: read('--selection-ink')
+			background: resolveTokenColor('--canvas'),
+			foreground: resolveTokenColor('--ink'),
+			cursor: resolveTokenColor('--accent'),
+			selectionBackground: resolveTokenColor('--selection-bg'),
+			selectionForeground: resolveTokenColor('--selection-ink')
 		};
 	}
 
+	function readMonoFont(): string {
+		const raw = getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim();
+		return raw || 'ui-monospace, SFMono-Regular, Menlo, monospace';
+	}
+
 	function attachTerminal(node: HTMLDivElement) {
+		let disposed = false;
 		const term = new Terminal({
 			cursorBlink: true,
 			fontSize: 13,
-			fontFamily: 'var(--font-mono)',
+			fontFamily: readMonoFont(),
 			scrollback: 5000,
 			theme: readTerminalTheme()
 		});
@@ -57,32 +78,44 @@
 		fitAddon = fit;
 		term.loadAddon(fit);
 		term.open(node);
-		fit.fit();
+
+		const safeFit = () => {
+			if (disposed || node.clientWidth <= 0 || node.clientHeight <= 0) return;
+			try {
+				fit.fit();
+				conn.resize(term.rows, term.cols);
+			} catch {
+				// Ignore transient xterm viewport measurement errors during layout transitions
+			}
+		};
 
 		const conn = connectSessionPty(fleet.api, session.id, {
-			onData: (chunk) => term.write(chunk),
+			onData: (chunk) => {
+				if (!disposed) term.write(chunk);
+			},
 			onState: (updated) => fleet.updateSessionLocal(updated),
 			onTransport: (kind) => (transport = kind),
 			onExit: (code) => {
-				term.writeln(`\r\n[sessão encerrada com código ${code}]`);
+				if (!disposed) term.writeln(`\r\n[sessão encerrada com código ${code}]`);
 			}
 		});
 		pty = conn;
-		conn.resize(term.rows, term.cols);
 
+		const rafId = requestAnimationFrame(() => safeFit());
 		const inputSub = term.onData((data) => conn.sendInput(data));
 		const resizeObserver = new ResizeObserver(() => {
 			if (fleet.ecoMode && !visible) return;
-			fit.fit();
-			conn.resize(term.rows, term.cols);
+			safeFit();
 		});
 		resizeObserver.observe(node);
 
 		const unsubscribeTheme = window.UITheme?.subscribe(() => {
-			term.options.theme = readTerminalTheme();
+			if (!disposed) term.options.theme = readTerminalTheme();
 		});
 
 		return () => {
+			disposed = true;
+			cancelAnimationFrame(rafId);
 			unsubscribeTheme?.();
 			resizeObserver.disconnect();
 			inputSub.dispose();
@@ -94,9 +127,16 @@
 	}
 
 	$effect(() => {
-		if (!visible || !fitAddon || !pty) return;
+		if (!visible || !fitAddon || !pty || !termEl) return;
+		const el = termEl;
 		const timer = setTimeout(() => {
-			fitAddon?.fit();
+			if (el.clientWidth > 0 && el.clientHeight > 0) {
+				try {
+					fitAddon?.fit();
+				} catch {
+					// Ignore transient viewport layout error
+				}
+			}
 			pty?.markSeen();
 		}, 60);
 		return () => clearTimeout(timer);
@@ -111,12 +151,12 @@
 		: 'border-border'}"
 >
 	<header
-		class="flex items-center justify-between gap-2 border-b border-border bg-card px-3 py-2 shrink-0"
+		class="flex items-center justify-between gap-2 border-b border-border bg-card px-2 py-2 shrink-0 overflow-hidden"
 	>
 		<button
 			type="button"
 			onclick={() => fleet.selectSession(session.id)}
-			class="flex items-center gap-2 min-w-0 text-left"
+			class="flex flex-1 items-center gap-2 min-w-0 overflow-hidden text-left"
 		>
 			<StatusDot state={attention} compact />
 			<span
@@ -127,13 +167,15 @@
 			<span class="truncate text-xs font-medium text-foreground">
 				{session.label || pathBasename(session.cwd)}
 			</span>
-			<span class="hidden sm:inline text-xs font-mono tabular-nums text-muted-foreground">
+			<span class="hidden xl:inline text-xs font-mono tabular-nums text-muted-foreground shrink-0">
 				{formatPct(quota?.effectivePct)}
 			</span>
-			<span class="hidden md:inline text-xs font-mono tabular-nums text-muted-foreground">
+			<span class="hidden 2xl:inline text-xs font-mono tabular-nums text-muted-foreground shrink-0">
 				{formatRam(session.ram_mb)}
 			</span>
-			<span class="hidden lg:inline rounded bg-muted px-1 text-xs font-mono text-muted-foreground">
+			<span
+				class="hidden 2xl:inline rounded bg-muted px-1 text-xs font-mono text-muted-foreground shrink-0"
+			>
 				{transport}
 			</span>
 		</button>
@@ -145,10 +187,12 @@
 					e.stopPropagation();
 					void fleet.openFailover(session.id);
 				}}
+				aria-label="Trocar conta"
+				title="Trocar conta"
 				class="inline-flex items-center gap-1 rounded border border-border bg-surface-raised px-2 py-1 text-xs font-medium text-foreground hover:bg-hover tactile-press"
 			>
 				<ArrowLeftRight class="size-3" aria-hidden="true" />
-				<span class="hidden sm:inline">Trocar Conta</span>
+				<span class="hidden xl:inline">Trocar</span>
 			</button>
 			{#if !isPopout}
 				<button

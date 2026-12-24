@@ -1,6 +1,6 @@
 @import 'tailwindcss';
-@import './styles/tokens.css';
-@import './styles/palettes.css';
+@import './styles/tokens.css' layer(base);
+@import './styles/palettes.css' layer(base);
 @import './styles/controls.css' layer(base);
 @import './styles/tailwind-v4.css';
 @import './styles/shadcn-bridge.css';
