@@ -9,10 +9,17 @@ import {
 	needsFailoverBanner,
 	parseQuotaSummary,
 	rankFailoverCandidates,
+	resolveHubAttention,
 	resolveSessionAttention,
 	rollupAttention
 } from '$lib/state/fleet';
-import type { AgentSession, ProfileInfo, QuotaServerPayload, WorktreeInfo } from '$lib/types';
+import type {
+	AgentSession,
+	HubInstance,
+	ProfileInfo,
+	QuotaServerPayload,
+	WorktreeInfo
+} from '$lib/types';
 
 function makeSession(overrides: Partial<AgentSession> = {}): AgentSession {
 	return {
@@ -228,5 +235,34 @@ describe('project grouping, away summary, and SSE updates', () => {
 		expect(s3?.cpu_pct).toBe(12.5);
 		expect(s3?.unseen).toBe(true);
 		expect(s3?.attention_state).toBe('done');
+	});
+
+	it('applies SSE hubs events and init.hubs, and resolves hub quota health', () => {
+		const hub: HubInstance = {
+			profile: 'work-pro',
+			url: 'http://127.0.0.1:4100',
+			embed_url: 'http://127.0.0.1:4101',
+			port: 4100,
+			embed_port: 4101,
+			pid: 4242,
+			cwd: '/repo/deck',
+			started_at: '2026-12-24T12:00:00Z'
+		};
+		const base = { profiles: [], quotas: [], sessions: [], hubs: [] };
+
+		const hubsPatch = applySSEPayload('hubs', [hub], base);
+		expect(hubsPatch.hubs).toEqual([hub]);
+
+		const initPatch = applySSEPayload('init', { hubs: [hub] }, base);
+		expect(initPatch.hubs).toEqual([hub]);
+
+		const qMap = buildQuotaMap([
+			{ profile: 'ok', five_hour_pct: 60 },
+			{ profile: 'low', five_hour_pct: 4 },
+			{ profile: 'empty', five_hour_pct: 0 }
+		]);
+		expect(resolveHubAttention(qMap.get('ok'))).toBe('done');
+		expect(resolveHubAttention(qMap.get('low'))).toBe('quota_exhausted');
+		expect(resolveHubAttention(qMap.get('empty'))).toBe('blocked');
 	});
 });

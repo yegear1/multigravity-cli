@@ -9,6 +9,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,9 +28,38 @@ import (
 	"github.com/ye-dev/multigravity-cli/internal/quota"
 )
 
-const hubStartupTimeout = 8 * time.Second
+const hubStartupTimeout = 15 * time.Second
 
 var hubURLRegex = regexp.MustCompile(`https?://(?:localhost|127\.0\.0\.1):[0-9]+[^\s"'<>]*`)
+
+// HubInstance describes a running agy --hub process and its iframe-safe embed proxy.
+type HubInstance struct {
+	Profile   string    `json:"profile"`
+	URL       string    `json:"url"`
+	EmbedURL  string    `json:"embed_url"`
+	Port      int       `json:"port"`
+	EmbedPort int       `json:"embed_port"`
+	PID       int       `json:"pid"`
+	Cwd       string    `json:"cwd,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+}
+
+func (p *hubProcess) toInstance() HubInstance {
+	return HubInstance{
+		Profile:   p.profile,
+		URL:       p.url,
+		EmbedURL:  p.embedURL,
+		Port:      p.port,
+		EmbedPort: p.embedPort,
+		PID:       p.pid,
+		Cwd:       p.cwd,
+		StartedAt: p.startedAt,
+	}
+}
+
+type hubStartRequest struct {
+	Cwd string `json:"cwd,omitempty"`
+}
 
 type profileColorRequest struct {
 	Color string `json:"color"`
@@ -287,6 +318,153 @@ func (s *Server) handleProfileColor(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func stripCSPFrameAncestors(csp string) string {
+	parts := strings.Split(csp, ";")
+	kept := make([]string, 0, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		if lower == "frame-ancestors" || strings.HasPrefix(lower, "frame-ancestors ") || strings.HasPrefix(lower, "frame-ancestors\t") {
+			continue
+		}
+		kept = append(kept, trimmed)
+	}
+	return strings.Join(kept, "; ")
+}
+
+func setEnvVar(env []string, key, value string) []string {
+	entry := key + "=" + value
+	for i, kv := range env {
+		if eq := strings.IndexByte(kv, '='); eq > 0 && strings.EqualFold(kv[:eq], key) {
+			env[i] = entry
+			return env
+		}
+	}
+	return append(env, entry)
+}
+
+func startHubEmbedProxy(targetPort int, rawHubURL string) (int, string, *http.Server, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, "", nil, fmt.Errorf("failed to bind hub embed proxy listener: %w", err)
+	}
+	embedPort := ln.Addr().(*net.TCPAddr).Port
+
+	targetURL, err := url.Parse("http://127.0.0.1:" + strconv.Itoa(targetPort))
+	if err != nil {
+		_ = ln.Close()
+		return 0, "", nil, fmt.Errorf("failed to parse hub target URL: %w", err)
+	}
+
+	localhostAddr := fmt.Sprintf("localhost:%d", targetPort)
+	localhostOrigin := "http://" + localhostAddr
+
+	proxy := httputil.NewSingleHostReverseProxy(targetURL)
+	proxy.Director = nil
+	proxy.FlushInterval = -1
+	proxy.Rewrite = func(pr *httputil.ProxyRequest) {
+		pr.SetURL(targetURL)
+		pr.Out.URL.Scheme = "http"
+		pr.Out.URL.Host = targetURL.Host
+		pr.Out.Host = localhostAddr
+		if pr.In.Header.Get("Origin") != "" {
+			pr.Out.Header.Set("Origin", localhostOrigin)
+		}
+		if ref := pr.In.Header.Get("Referer"); ref != "" {
+			if refURL, parseErr := url.Parse(ref); parseErr == nil {
+				refURL.Scheme = "http"
+				refURL.Host = localhostAddr
+				pr.Out.Header.Set("Referer", refURL.String())
+			} else {
+				pr.Out.Header.Set("Referer", localhostOrigin+"/")
+			}
+		}
+	}
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		resp.Header.Del("X-Frame-Options")
+		resp.Header.Del("Cross-Origin-Opener-Policy")
+		if cspValues := resp.Header.Values("Content-Security-Policy"); len(cspValues) > 0 {
+			resp.Header.Del("Content-Security-Policy")
+			for _, v := range cspValues {
+				if cleaned := stripCSPFrameAncestors(v); cleaned != "" {
+					resp.Header.Add("Content-Security-Policy", cleaned)
+				}
+			}
+		}
+		return nil
+	}
+
+	fragmentPart := ""
+	if idx := strings.IndexByte(rawHubURL, '#'); idx >= 0 {
+		fragmentPart = rawHubURL[idx:]
+	}
+	embedURL := fmt.Sprintf("http://127.0.0.1:%d/%s", embedPort, fragmentPart)
+
+	srv := &http.Server{
+		Handler:           proxy,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	go func() {
+		_ = srv.Serve(ln)
+	}()
+
+	return embedPort, embedURL, srv, nil
+}
+
+func shutdownHubServer(srv *http.Server) {
+	if srv == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		_ = srv.Close()
+	}
+}
+
+func (s *Server) listHubInstances() []HubInstance {
+	s.hubMu.Lock()
+	list := make([]HubInstance, 0, len(s.hubs))
+	for name, p := range s.hubs {
+		if p == nil {
+			delete(s.hubs, name)
+			continue
+		}
+		if p.done != nil {
+			select {
+			case <-p.done:
+				delete(s.hubs, name)
+				continue
+			default:
+			}
+		}
+		list = append(list, p.toInstance())
+	}
+	s.hubMu.Unlock()
+
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].Profile < list[j].Profile
+	})
+	return list
+}
+
+func (s *Server) broadcastHubs() {
+	if s.broker != nil {
+		s.broker.Broadcast(SSEEvent{
+			Event: "hubs",
+			Data:  s.listHubInstances(),
+		})
+	}
+}
+
+func (s *Server) handleListHubs(w http.ResponseWriter, r *http.Request) {
+	s.writeJSON(w, http.StatusOK, s.listHubInstances())
+}
+
 func (s *Server) handleProfileHub(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PathValue("name"))
 	if err := config.ValidateProfileName(name); err != nil {
@@ -298,6 +476,17 @@ func (s *Server) handleProfileHub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	req, ok := bindOptionalJSON[hubStartRequest](s, w, r)
+	if !ok {
+		return
+	}
+	cmdDir := ""
+	if trimmedCwd := strings.TrimSpace(req.Cwd); trimmedCwd != "" {
+		if info, err := os.Stat(trimmedCwd); err == nil && info.IsDir() {
+			cmdDir = trimmedCwd
+		}
+	}
+
 	// Reuse existing running hub process for this profile when alive.
 	s.hubMu.Lock()
 	if existing, ok := s.hubs[name]; ok && existing != nil {
@@ -305,14 +494,9 @@ func (s *Server) handleProfileHub(w http.ResponseWriter, r *http.Request) {
 		case <-existing.done:
 			delete(s.hubs, name)
 		default:
-			resp := map[string]any{
-				"profile": name,
-				"url":     existing.url,
-				"port":    existing.port,
-				"pid":     existing.pid,
-			}
+			inst := existing.toInstance()
 			s.hubMu.Unlock()
-			s.writeJSON(w, http.StatusOK, resp)
+			s.writeJSON(w, http.StatusOK, inst)
 			return
 		}
 	}
@@ -342,9 +526,13 @@ func (s *Server) handleProfileHub(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to build isolated hub env: %v", err))
 		return
 	}
+	env = setEnvVar(env, "BROWSER", "true")
 
 	pr, pw := io.Pipe()
 	cmd := exec.Command(agyPath, "--hub", "--hub-port", strconv.Itoa(port))
+	if cmdDir != "" {
+		cmd.Dir = cmdDir
+	}
 	cmd.Env = env
 	cmd.Stdout = pw
 	cmd.Stderr = pw
@@ -381,11 +569,20 @@ func (s *Server) handleProfileHub(w http.ResponseWriter, r *http.Request) {
 		_ = pr.Close()
 		close(done)
 
+		var embedSrvToStop *http.Server
+		removed := false
 		s.hubMu.Lock()
 		if cur, ok := s.hubs[name]; ok && cur.cmd == cmd {
+			embedSrvToStop = cur.embedSrv
 			delete(s.hubs, name)
+			removed = true
 		}
 		s.hubMu.Unlock()
+
+		shutdownHubServer(embedSrvToStop)
+		if removed {
+			s.broadcastHubs()
+		}
 	}()
 
 	var hubURL string
@@ -411,23 +608,69 @@ func (s *Server) handleProfileHub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	proc := &hubProcess{
-		profile: name,
-		url:     hubURL,
-		port:    port,
-		pid:     cmd.Process.Pid,
-		cmd:     cmd,
-		done:    done,
+	embedPort, embedURL, embedSrv, err := startHubEmbedProxy(port, hubURL)
+	if err != nil {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		s.writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to start hub embed proxy: %v", err))
+		return
 	}
+
+	proc := &hubProcess{
+		profile:   name,
+		url:       hubURL,
+		embedURL:  embedURL,
+		port:      port,
+		embedPort: embedPort,
+		pid:       cmd.Process.Pid,
+		cwd:       cmdDir,
+		startedAt: time.Now().UTC(),
+		cmd:       cmd,
+		embedSrv:  embedSrv,
+		done:      done,
+	}
+	var inst HubInstance
 	s.hubMu.Lock()
-	s.hubs[name] = proc
+	select {
+	case <-done:
+		s.hubMu.Unlock()
+		shutdownHubServer(embedSrv)
+		s.writeError(w, http.StatusInternalServerError, "agy hub exited before registering")
+		return
+	default:
+		s.hubs[name] = proc
+		inst = proc.toInstance()
+		s.hubMu.Unlock()
+	}
+
+	s.broadcastHubs()
+	s.writeJSON(w, http.StatusOK, inst)
+}
+
+func (s *Server) handleStopProfileHub(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	if err := config.ValidateProfileName(name); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	s.hubMu.Lock()
+	proc := s.hubs[name]
+	delete(s.hubs, name)
 	s.hubMu.Unlock()
 
+	if proc != nil {
+		if proc.cmd != nil && proc.cmd.Process != nil {
+			_ = proc.cmd.Process.Kill()
+		}
+		shutdownHubServer(proc.embedSrv)
+	}
+
+	s.broadcastHubs()
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"profile": name,
-		"url":     proc.url,
-		"port":    proc.port,
-		"pid":     proc.pid,
+		"stopped": true,
 	})
 }
 
@@ -441,8 +684,12 @@ func (s *Server) stopAllHubs() {
 	s.hubMu.Unlock()
 
 	for _, p := range procs {
-		if p != nil && p.cmd != nil && p.cmd.Process != nil {
+		if p == nil {
+			continue
+		}
+		if p.cmd != nil && p.cmd.Process != nil {
 			_ = p.cmd.Process.Kill()
 		}
+		shutdownHubServer(p.embedSrv)
 	}
 }

@@ -72,6 +72,36 @@ fn open_popout_window(app: AppHandle, session_id: String, title: String) -> Resu
     Ok(())
 }
 
+#[tauri::command]
+fn open_popout_hub_window(app: AppHandle, profile: String, title: String) -> Result<(), String> {
+    let sanitized: String = profile
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+        .collect();
+    let label = format!("popout-hub-{sanitized}");
+
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let url = format!("index.html?popout_hub={}", urlencoding_simple(&profile));
+    WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
+        .title(if title.trim().is_empty() {
+            format!("Antigravity — {profile}")
+        } else {
+            title
+        })
+        .inner_size(1200.0, 800.0)
+        .min_inner_size(640.0, 480.0)
+        .decorations(false)
+        .resizable(true)
+        .build()
+        .map_err(|err| err.to_string())?;
+
+    Ok(())
+}
+
 fn urlencoding_simple(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for byte in input.bytes() {
@@ -98,7 +128,8 @@ pub fn run() {
             pick_folder,
             open_external_url,
             send_attention_notification,
-            open_popout_window
+            open_popout_window,
+            open_popout_hub_window
         ])
         .build(tauri::generate_context!())
         .expect("error while building MultiGravity Deck application");

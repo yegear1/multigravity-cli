@@ -87,6 +87,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		"version":   s.cfg.Version,
 		"quota":     s.quotaPoller.Snapshot(),
 		"sessions":  sessions,
+		"hubs":      s.listHubInstances(),
 		"timestamp": time.Now().UTC().Format(time.RFC3339),
 	}
 	initBytes, err := json.Marshal(initData)

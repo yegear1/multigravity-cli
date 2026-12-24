@@ -7,27 +7,49 @@
 	import { formatPct } from '$lib/utils/format';
 
 	const fleet = getFleet();
-	const open = $derived(fleet.failoverSessionId !== null);
+	const isHubFailover = $derived(fleet.failoverHubProfile !== null && !fleet.failoverSessionId);
+	const open = $derived(fleet.failoverSessionId !== null || fleet.failoverHubProfile !== null);
 	const sourceSession = $derived(
 		fleet.failoverSessionId
 			? (fleet.sessions.find((s) => s.id === fleet.failoverSessionId) ?? null)
 			: null
 	);
+	const sourceProfile = $derived(
+		isHubFailover ? fleet.failoverHubProfile : (sourceSession?.profile ?? null)
+	);
 
 	let selectedTarget = $state('');
 	let mode = $state<FailoverMode>('handoff');
+	let closeSourceHub = $state(false);
 	let note = $state('');
 
 	$effect(() => {
 		if (!open) return;
 		selectedTarget = fleet.failoverCandidates[0]?.profile ?? '';
 		mode = 'handoff';
+		closeSourceHub = false;
 		note = '';
 	});
 
+	function close() {
+		fleet.failoverSessionId = null;
+		fleet.failoverHubProfile = null;
+		fleet.failoverHubCwd = undefined;
+	}
+
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
-		if (!sourceSession || !selectedTarget) return;
+		if (!selectedTarget) return;
+		if (isHubFailover && fleet.failoverHubProfile) {
+			await fleet.switchHubAccount(
+				fleet.failoverHubProfile,
+				selectedTarget,
+				fleet.failoverHubCwd,
+				closeSourceHub
+			);
+			return;
+		}
+		if (!sourceSession) return;
 		await fleet.executeFailover(sourceSession.id, selectedTarget, mode, note);
 	}
 </script>
@@ -35,7 +57,7 @@
 <Dialog.Root
 	{open}
 	onOpenChange={(next) => {
-		if (!next) fleet.failoverSessionId = null;
+		if (!next) close();
 	}}
 >
 	<Dialog.Portal>
@@ -45,13 +67,19 @@
 				<div>
 					<Dialog.Title class="text-base font-semibold text-foreground flex items-center gap-2">
 						<ArrowLeftRight class="size-4 text-primary" aria-hidden="true" />
-						<span>Trocar Conta (Failover)</span>
+						<span>{isHubFailover ? 'Trocar Conta (Antigravity)' : 'Trocar Conta (Failover)'}</span>
 					</Dialog.Title>
 					<Dialog.Description class="text-xs text-muted-foreground">
-						{#if sourceSession}
-							Migrando sessão de <span class="font-mono font-semibold text-foreground"
-								>{sourceSession.profile}</span
-							> para outra conta saudável.
+						{#if sourceProfile}
+							{#if isHubFailover}
+								Alternando interface Antigravity de
+								<span class="font-mono font-semibold text-foreground">{sourceProfile}</span>
+								para outra conta saudável.
+							{:else}
+								Migrando sessão de
+								<span class="font-mono font-semibold text-foreground">{sourceProfile}</span>
+								para outra conta saudável.
+							{/if}
 						{/if}
 					</Dialog.Description>
 				</div>
@@ -107,44 +135,72 @@
 					{/if}
 				</div>
 
-				<div class="space-y-2">
-					<div class="text-xs font-medium text-muted-foreground">Modo de transferência</div>
-					<div class="grid grid-cols-2 gap-2">
-						<button
-							type="button"
-							onclick={() => (mode = 'handoff')}
-							class="rounded-md border p-2 text-left text-xs {mode === 'handoff'
-								? 'border-primary bg-selected text-foreground'
-								: 'border-border bg-card text-muted-foreground hover:text-foreground'}"
-						>
-							<div class="font-semibold text-foreground">Context Handoff</div>
-							<div class="text-xs text-muted-foreground">Padrão · resumo estruturado</div>
-						</button>
-						<button
-							type="button"
-							onclick={() => (mode = 'warm_db')}
-							class="rounded-md border p-2 text-left text-xs {mode === 'warm_db'
-								? 'border-primary bg-selected text-foreground'
-								: 'border-border bg-card text-muted-foreground hover:text-foreground'}"
-						>
-							<div class="font-semibold text-foreground">Warm Trajectory .db</div>
-							<div class="text-xs text-muted-foreground">Copia estado SQLite local</div>
-						</button>
+				{#if isHubFailover}
+					<div class="space-y-2">
+						<div class="text-xs font-medium text-muted-foreground">Comportamento da origem</div>
+						<div class="grid grid-cols-2 gap-2">
+							<button
+								type="button"
+								onclick={() => (closeSourceHub = false)}
+								class="rounded-md border p-2 text-left text-xs {!closeSourceHub
+									? 'border-primary bg-selected text-foreground'
+									: 'border-border bg-card text-muted-foreground hover:text-foreground'}"
+							>
+								<div class="font-semibold text-foreground">Manter aberta</div>
+								<div class="text-xs text-muted-foreground">Troca instantânea em abas</div>
+							</button>
+							<button
+								type="button"
+								onclick={() => (closeSourceHub = true)}
+								class="rounded-md border p-2 text-left text-xs {closeSourceHub
+									? 'border-primary bg-selected text-foreground'
+									: 'border-border bg-card text-muted-foreground hover:text-foreground'}"
+							>
+								<div class="font-semibold text-foreground">Fechar origem</div>
+								<div class="text-xs text-muted-foreground">Libera memória após abrir</div>
+							</button>
+						</div>
 					</div>
-				</div>
+				{:else}
+					<div class="space-y-2">
+						<div class="text-xs font-medium text-muted-foreground">Modo de transferência</div>
+						<div class="grid grid-cols-2 gap-2">
+							<button
+								type="button"
+								onclick={() => (mode = 'handoff')}
+								class="rounded-md border p-2 text-left text-xs {mode === 'handoff'
+									? 'border-primary bg-selected text-foreground'
+									: 'border-border bg-card text-muted-foreground hover:text-foreground'}"
+							>
+								<div class="font-semibold text-foreground">Context Handoff</div>
+								<div class="text-xs text-muted-foreground">Padrão · resumo estruturado</div>
+							</button>
+							<button
+								type="button"
+								onclick={() => (mode = 'warm_db')}
+								class="rounded-md border p-2 text-left text-xs {mode === 'warm_db'
+									? 'border-primary bg-selected text-foreground'
+									: 'border-border bg-card text-muted-foreground hover:text-foreground'}"
+							>
+								<div class="font-semibold text-foreground">Warm Trajectory .db</div>
+								<div class="text-xs text-muted-foreground">Copia estado SQLite local</div>
+							</button>
+						</div>
+					</div>
 
-				<div class="space-y-1">
-					<label for="failover-note" class="text-xs font-medium text-muted-foreground">
-						Nota de handoff (opcional)
-					</label>
-					<textarea
-						id="failover-note"
-						bind:value={note}
-						rows={2}
-						placeholder="Ex.: continuar implementação dos testes e validar build…"
-						class="w-full rounded-md border border-border bg-card px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground"
-					></textarea>
-				</div>
+					<div class="space-y-1">
+						<label for="failover-note" class="text-xs font-medium text-muted-foreground">
+							Nota de handoff (opcional)
+						</label>
+						<textarea
+							id="failover-note"
+							bind:value={note}
+							rows={2}
+							placeholder="Ex.: continuar implementação dos testes e validar build…"
+							class="w-full rounded-md border border-border bg-card px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground"
+						></textarea>
+					</div>
+				{/if}
 
 				<div class="flex justify-end gap-2 pt-2 border-t border-border">
 					<Dialog.Close

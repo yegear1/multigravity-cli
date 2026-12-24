@@ -6,6 +6,7 @@ const EVENT_TYPES: SSEEventPayload['type'][] = [
 	'quota',
 	'alerts',
 	'agent_state',
+	'hubs',
 	'auth',
 	'action',
 	'ping'

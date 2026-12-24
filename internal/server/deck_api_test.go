@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -680,5 +683,314 @@ func TestAgentSessionWSSeenReportAndHandoff(t *testing.T) {
 	dstConv := filepath.Join(config.GetProfileDir("dst-acct"), ".gemini", "antigravity-cli", "conversations", convID+".db")
 	if _, err := os.Stat(dstConv); err != nil {
 		t.Fatalf("expected copied trajectory db at %s: %v", dstConv, err)
+	}
+}
+
+func TestHubEmbedProxy(t *testing.T) {
+	var (
+		gotHost    string
+		gotOrigin  string
+		gotReferer string
+		gotPath    string
+		gotQuery   string
+		targetPort int
+	)
+
+	mockHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHost = r.Host
+		gotOrigin = r.Header.Get("Origin")
+		gotReferer = r.Header.Get("Referer")
+		gotPath = r.URL.Path
+		gotQuery = r.URL.RawQuery
+
+		expectedHost := fmt.Sprintf("localhost:%d", targetPort)
+		expectedOrigin := "http://" + expectedHost
+		if r.Host != expectedHost {
+			http.Error(w, "bad host: "+r.Host, http.StatusForbidden)
+			return
+		}
+		if r.Header.Get("Origin") != "" && r.Header.Get("Origin") != expectedOrigin {
+			http.Error(w, "bad origin: "+r.Header.Get("Origin"), http.StatusForbidden)
+			return
+		}
+
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'self' http://localhost:*; default-src 'self'")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("hub-ok"))
+	}))
+	defer mockHub.Close()
+
+	u, err := url.Parse(mockHub.URL)
+	if err != nil {
+		t.Fatalf("parse mock hub URL: %v", err)
+	}
+	targetPort, err = strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatalf("parse mock hub port: %v", err)
+	}
+
+	rawHubURL := fmt.Sprintf("http://127.0.0.1:%d/#t=secret-token-xyz", targetPort)
+	embedPort, embedURL, embedSrv, err := startHubEmbedProxy(targetPort, rawHubURL)
+	if err != nil {
+		t.Fatalf("startHubEmbedProxy failed: %v", err)
+	}
+	defer shutdownHubServer(embedSrv)
+
+	wantEmbedURL := fmt.Sprintf("http://127.0.0.1:%d/#t=secret-token-xyz", embedPort)
+	if embedPort <= 0 || embedURL != wantEmbedURL {
+		t.Fatalf("got embedPort=%d embedURL=%q, want port>0 and %q", embedPort, embedURL, wantEmbedURL)
+	}
+
+	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/rpc/status?foo=bar", embedPort), nil)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	req.Header.Set("Origin", "tauri://localhost")
+	req.Header.Set("Referer", "tauri://localhost/deck/pane-1")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("proxy request failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || string(body) != "hub-ok" {
+		t.Fatalf("unexpected proxy response: status=%d body=%q", resp.StatusCode, string(body))
+	}
+
+	wantHost := fmt.Sprintf("localhost:%d", targetPort)
+	wantOrigin := "http://" + wantHost
+	wantReferer := wantOrigin + "/deck/pane-1"
+	if gotHost != wantHost {
+		t.Errorf("upstream Host = %q, want %q", gotHost, wantHost)
+	}
+	if gotOrigin != wantOrigin {
+		t.Errorf("upstream Origin = %q, want %q", gotOrigin, wantOrigin)
+	}
+	if gotReferer != wantReferer {
+		t.Errorf("upstream Referer = %q, want %q", gotReferer, wantReferer)
+	}
+	if gotPath != "/rpc/status" || gotQuery != "foo=bar" {
+		t.Errorf("upstream path/query = %s?%s, want /rpc/status?foo=bar", gotPath, gotQuery)
+	}
+
+	if xfo := resp.Header.Get("X-Frame-Options"); xfo != "" {
+		t.Errorf("expected X-Frame-Options stripped, got %q", xfo)
+	}
+	if coop := resp.Header.Get("Cross-Origin-Opener-Policy"); coop != "" {
+		t.Errorf("expected Cross-Origin-Opener-Policy stripped, got %q", coop)
+	}
+	csp := resp.Header.Get("Content-Security-Policy")
+	if strings.Contains(strings.ToLower(csp), "frame-ancestors") {
+		t.Errorf("expected frame-ancestors stripped from CSP, got %q", csp)
+	}
+	if csp != "default-src 'self'" {
+		t.Errorf("expected CSP %q, got %q", "default-src 'self'", csp)
+	}
+}
+
+func TestHubCSPAndEnvHelpers(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"frame-ancestors 'self' http://localhost:*; default-src 'self'", "default-src 'self'"},
+		{"default-src 'self'; Frame-Ancestors 'none'; script-src 'self'", "default-src 'self'; script-src 'self'"},
+		{"frame-ancestors 'none'", ""},
+		{"default-src 'self'", "default-src 'self'"},
+	}
+	for _, tc := range cases {
+		if got := stripCSPFrameAncestors(tc.in); got != tc.want {
+			t.Errorf("stripCSPFrameAncestors(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	env := setEnvVar([]string{"PATH=/usr/bin", "browser=open"}, "BROWSER", "true")
+	if len(env) != 2 || env[1] != "BROWSER=true" {
+		t.Errorf("expected BROWSER override without duplicate, got %v", env)
+	}
+	env = setEnvVar([]string{"PATH=/usr/bin"}, "BROWSER", "true")
+	if len(env) != 2 || env[1] != "BROWSER=true" {
+		t.Errorf("expected BROWSER appended, got %v", env)
+	}
+}
+
+func TestHubListDeleteAndSSEInit(t *testing.T) {
+	srv, _ := setupDeckTestServer(t, "")
+
+	// Empty list returns [] (not null)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/hubs", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/hubs expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var listResp struct {
+		Success bool          `json:"success"`
+		Data    []HubInstance `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode empty hubs failed: %v", err)
+	}
+	if !listResp.Success || listResp.Data == nil || len(listResp.Data) != 0 {
+		t.Fatalf("expected empty non-nil hubs slice, got %+v (raw=%s)", listResp, rec.Body.String())
+	}
+
+	// Register a mock hub process backed by a real embed proxy and short-lived child process
+	mockHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer mockHub.Close()
+	parsed, _ := url.Parse(mockHub.URL)
+	targetPort, _ := strconv.Atoi(parsed.Port())
+	rawURL := fmt.Sprintf("http://127.0.0.1:%d/#t=live-tok", targetPort)
+	embedPort, embedURL, embedSrv, err := startHubEmbedProxy(targetPort, rawURL)
+	if err != nil {
+		t.Fatalf("startHubEmbedProxy failed: %v", err)
+	}
+
+	cmd := exec.Command("sh", "-c", "sleep 30")
+	if err := cmd.Start(); err != nil {
+		shutdownHubServer(embedSrv)
+		t.Fatalf("start mock hub process: %v", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+
+	startedAt := time.Now().UTC().Truncate(time.Second)
+	srv.hubMu.Lock()
+	srv.hubs["hub-prof"] = &hubProcess{
+		profile:   "hub-prof",
+		url:       rawURL,
+		embedURL:  embedURL,
+		port:      targetPort,
+		embedPort: embedPort,
+		pid:       cmd.Process.Pid,
+		cwd:       "/tmp/work",
+		startedAt: startedAt,
+		cmd:       cmd,
+		embedSrv:  embedSrv,
+		done:      done,
+	}
+	srv.hubMu.Unlock()
+
+	// GET /api/v1/hubs returns the active hub instance
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/hubs", nil)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/hubs expected 200, got %d", rec.Code)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode hubs failed: %v", err)
+	}
+	if len(listResp.Data) != 1 {
+		t.Fatalf("expected 1 hub instance, got %+v", listResp.Data)
+	}
+	got := listResp.Data[0]
+	if got.Profile != "hub-prof" || got.URL != rawURL || got.EmbedURL != embedURL ||
+		got.Port != targetPort || got.EmbedPort != embedPort || got.PID != cmd.Process.Pid ||
+		got.Cwd != "/tmp/work" || !got.StartedAt.Equal(startedAt) {
+		t.Fatalf("unexpected HubInstance: %+v", got)
+	}
+
+	// Subscribe to SSE broker to verify DELETE broadcasts "hubs" event
+	sseCh := make(chan SSEEvent, 8)
+	srv.Broker().Register(sseCh)
+	defer srv.Broker().Unregister(sseCh)
+
+	// Also verify SSE init event includes "hubs"
+	sseCtx, sseCancel := context.WithCancel(context.Background())
+	sseReq := httptest.NewRequest(http.MethodGet, "/api/v1/events", nil).WithContext(sseCtx)
+	sseRec := httptest.NewRecorder()
+	sseDone := make(chan struct{})
+	go func() {
+		defer close(sseDone)
+		srv.Handler().ServeHTTP(sseRec, sseReq)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	sseCancel()
+	<-sseDone
+	initBody := sseRec.Body.String()
+	if !strings.Contains(initBody, "event: init") || !strings.Contains(initBody, `"hubs":[`) || !strings.Contains(initBody, `"hub-prof"`) {
+		t.Fatalf("expected SSE init event to include hubs array with hub-prof, got %q", initBody)
+	}
+
+	// DELETE /api/v1/profiles/hub-prof/hub stops process, closes embed proxy, removes entry, broadcasts event
+	req = httptest.NewRequest(http.MethodDelete, "/api/v1/profiles/hub-prof/hub", nil)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/v1/profiles/hub-prof/hub expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var delResp struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Profile string `json:"profile"`
+			Stopped bool   `json:"stopped"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &delResp); err != nil {
+		t.Fatalf("decode delete resp failed: %v", err)
+	}
+	if !delResp.Success || delResp.Data.Profile != "hub-prof" || !delResp.Data.Stopped {
+		t.Fatalf("unexpected delete response: %+v", delResp)
+	}
+
+	// Verify child process exited
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected hub process to be killed on DELETE")
+	}
+
+	// Verify embed proxy is shut down
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	if resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/", embedPort)); err == nil {
+		resp.Body.Close()
+		t.Fatal("expected embed proxy listener to be closed after DELETE")
+	}
+
+	// Verify hubs SSE broadcast arrived with empty list
+	var sawHubsEvent bool
+	deadline := time.After(2 * time.Second)
+	for !sawHubsEvent {
+		select {
+		case ev := <-sseCh:
+			if ev.Event == "hubs" {
+				hubs, ok := ev.Data.([]HubInstance)
+				if !ok || len(hubs) != 0 {
+					t.Fatalf("expected empty []HubInstance in hubs SSE event, got %#v", ev.Data)
+				}
+				sawHubsEvent = true
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for hubs SSE broadcast after DELETE")
+		}
+	}
+
+	// Verify GET /api/v1/hubs is now empty
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/hubs", nil)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode hubs after delete failed: %v", err)
+	}
+	if len(listResp.Data) != 0 {
+		t.Fatalf("expected 0 hubs after delete, got %+v", listResp.Data)
+	}
+
+	// Invalid profile name on DELETE returns 400
+	req = httptest.NewRequest(http.MethodDelete, "/api/v1/profiles/invalid..name/hub", nil)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid profile name on DELETE, got %d", rec.Code)
 	}
 }

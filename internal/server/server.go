@@ -30,12 +30,17 @@ type Config struct {
 }
 
 type hubProcess struct {
-	profile string
-	url     string
-	port    int
-	pid     int
-	cmd     *exec.Cmd
-	done    chan struct{}
+	profile   string
+	url       string
+	embedURL  string
+	port      int
+	embedPort int
+	pid       int
+	cwd       string
+	startedAt time.Time
+	cmd       *exec.Cmd
+	embedSrv  *http.Server
+	done      chan struct{}
 }
 
 // Server encapsulates the HTTP server instance and router

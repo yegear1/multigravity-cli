@@ -2,6 +2,7 @@ import type {
 	AgentSession,
 	AttentionState,
 	AwaySummary,
+	HubInstance,
 	ProfileInfo,
 	ProfileQuotaSummary,
 	ProjectGroup,
@@ -402,6 +403,12 @@ export function needsFailoverBanner(
 	return Boolean(quota?.exhausted || quota?.low);
 }
 
+export function resolveHubAttention(quota: ProfileQuotaSummary | undefined): AttentionState {
+	if (quota?.exhausted) return 'blocked';
+	if (quota?.low) return 'quota_exhausted';
+	return 'done';
+}
+
 export function applySSEPayload(
 	eventType: string,
 	data: unknown,
@@ -409,14 +416,19 @@ export function applySSEPayload(
 		profiles: ProfileInfo[];
 		quotas: QuotaServerPayload[];
 		sessions: AgentSession[];
+		hubs?: HubInstance[];
 	}
 ): {
 	profiles?: ProfileInfo[];
 	quotas?: QuotaServerPayload[];
 	sessions?: AgentSession[];
+	hubs?: HubInstance[];
 } {
 	if (eventType === 'profiles' && Array.isArray(data)) {
 		return { profiles: data as ProfileInfo[] };
+	}
+	if (eventType === 'hubs' && Array.isArray(data)) {
+		return { hubs: data as HubInstance[] };
 	}
 	if (eventType === 'quota') {
 		const normalized = normalizeQuotaPayloads(data);
@@ -443,13 +455,15 @@ export function applySSEPayload(
 			profiles?: ProfileInfo[];
 			quota?: unknown;
 			sessions?: unknown[];
+			hubs?: unknown[];
 		};
 		return {
 			profiles: Array.isArray(obj.profiles) ? obj.profiles : undefined,
 			quotas: obj.quota !== undefined ? normalizeQuotaPayloads(obj.quota) : undefined,
 			sessions: Array.isArray(obj.sessions)
 				? obj.sessions.map((item) => normalizeSession(item))
-				: undefined
+				: undefined,
+			hubs: Array.isArray(obj.hubs) ? (obj.hubs as HubInstance[]) : undefined
 		};
 	}
 	return {};

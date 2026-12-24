@@ -15,12 +15,14 @@
 
 	const fleet = getFleet();
 	const popoutSessionId = $derived(page.url.searchParams.get('popout'));
+	const popoutHubProfile = $derived(page.url.searchParams.get('popout_hub'));
+	const isPopout = $derived(Boolean(popoutSessionId || popoutHubProfile));
 	const popoutSession = $derived(
 		popoutSessionId ? (fleet.sessions.find((s) => s.id === popoutSessionId) ?? null) : null
 	);
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (popoutSessionId) return;
+		if (isPopout) return;
 		const mod = e.ctrlKey || e.metaKey;
 		if (mod && e.key.toLowerCase() === 'k') {
 			e.preventDefault();
@@ -29,11 +31,23 @@
 		}
 		if (mod && e.key === 'Tab') {
 			e.preventDefault();
-			fleet.stepSession(e.shiftKey ? -1 : 1);
+			if (fleet.stageKind === 'hub' && fleet.hubs.length > 0) {
+				fleet.stepHub(e.shiftKey ? -1 : 1);
+			} else {
+				fleet.stepSession(e.shiftKey ? -1 : 1);
+			}
 			return;
 		}
 		if (mod && /^[1-9]$/.test(e.key)) {
 			const idx = Number(e.key) - 1;
+			if (fleet.stageKind === 'hub' && fleet.hubs.length > 0) {
+				const hub = fleet.hubs[idx];
+				if (hub) {
+					e.preventDefault();
+					fleet.selectHub(hub.profile, true);
+				}
+				return;
+			}
 			const target = fleet.sessions[idx];
 			if (target) {
 				e.preventDefault();
@@ -47,28 +61,30 @@
 
 <div class="deck-shell">
 	<TitleBar
-		popoutTitle={popoutSessionId
-			? `${popoutSession?.profile ?? 'Sessão'} — ${popoutSession?.label ?? popoutSessionId}`
-			: undefined}
+		popoutTitle={popoutHubProfile
+			? `Antigravity — ${popoutHubProfile}`
+			: popoutSessionId
+				? `${popoutSession?.profile ?? 'Sessão'} — ${popoutSession?.label ?? popoutSessionId}`
+				: undefined}
 	/>
 
 	<div class="flex flex-1 min-h-0 overflow-hidden">
-		{#if !popoutSessionId && fleet.sidebarOpen}
+		{#if !isPopout && fleet.sidebarOpen}
 			<Sidebar />
 		{/if}
 
-		<StageViewport {popoutSessionId} />
+		<StageViewport {popoutSessionId} {popoutHubProfile} />
 
-		{#if !popoutSessionId && fleet.sidecarOpen}
+		{#if !isPopout && fleet.sidecarOpen}
 			<SidecarPanel />
 		{/if}
 
-		{#if !popoutSessionId && fleet.inspectorOpen}
+		{#if !isPopout && fleet.inspectorOpen}
 			<RightInspector />
 		{/if}
 	</div>
 
-	{#if !popoutSessionId}
+	{#if !isPopout}
 		<StatusBar />
 	{/if}
 </div>

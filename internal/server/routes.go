@@ -217,7 +217,9 @@ func (s *Server) setupRoutes() {
 	s.registerPair("POST", "/profiles/{name}/clean", s.handleCleanProfile)
 	s.registerPair("POST", "/profiles/{name}/rename", s.handleRenameProfile)
 	s.registerPair("POST", "/profiles/{name}/color", s.handleProfileColor)
+	s.registerPair("GET", "/hubs", s.handleListHubs)
 	s.registerPair("POST", "/profiles/{name}/hub", s.handleProfileHub)
+	s.registerPair("DELETE", "/profiles/{name}/hub", s.handleStopProfileHub)
 
 	s.registerPair("GET", "/auth/status", s.handleAuthStatusAll)
 	s.registerPair("GET", "/auth/{profile}/status", s.handleAuthStatusProfile)

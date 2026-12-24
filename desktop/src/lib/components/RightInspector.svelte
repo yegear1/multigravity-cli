@@ -1,13 +1,15 @@
 <script lang="ts">
+	import AppWindow from '@lucide/svelte/icons/app-window';
 	import ArrowLeftRight from '@lucide/svelte/icons/arrow-left-right';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import Laptop from '@lucide/svelte/icons/laptop';
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
-	import Terminal from '@lucide/svelte/icons/terminal';
+	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import QuotaBar from '$lib/components/QuotaBar.svelte';
 	import StatusDot from '$lib/components/StatusDot.svelte';
-	import { resolveSessionAttention } from '$lib/state/fleet';
+	import { openExternalUrl } from '$lib/api/runtime';
+	import { resolveHubAttention, resolveSessionAttention } from '$lib/state/fleet';
 	import { getFleet } from '$lib/state/fleet.svelte';
 	import { formatPct, formatRam, formatResetTimer, shortPath } from '$lib/utils/format';
 
@@ -15,6 +17,8 @@
 	const session = $derived(fleet.selectedSession);
 	const profile = $derived(fleet.selectedProfile);
 	const quota = $derived(profile ? fleet.quotaMap.get(profile.name) : undefined);
+	const profileHub = $derived(profile ? fleet.hubMap.get(profile.name) : undefined);
+	const hubFocused = $derived(fleet.stageKind === 'hub' && Boolean(profileHub));
 </script>
 
 <aside
@@ -23,7 +27,9 @@
 >
 	<div class="flex items-center justify-between border-b border-border pb-2">
 		<h2 class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Inspetor</h2>
-		{#if session}
+		{#if hubFocused}
+			<StatusDot state={resolveHubAttention(quota)} compact />
+		{:else if session}
 			<StatusDot state={resolveSessionAttention(session, fleet.quotaMap)} showLabel />
 		{/if}
 	</div>
@@ -40,13 +46,13 @@
 			<div class="space-y-2">
 				<div class="space-y-1">
 					<QuotaBar label="5h" pct={quota?.fiveHourPct ?? null} />
-					<div class="text-xs text-muted-foreground font-mono">
+					<div class="text-xs text-muted-foreground font-mono tabular-nums">
 						Reset 5h: {formatResetTimer(quota?.reset5h)}
 					</div>
 				</div>
 				<div class="space-y-1">
 					<QuotaBar label="7d" pct={quota?.weeklyPct ?? null} />
-					<div class="text-xs text-muted-foreground font-mono">
+					<div class="text-xs text-muted-foreground font-mono tabular-nums">
 						Reset 7d: {formatResetTimer(quota?.resetWeekly)}
 					</div>
 				</div>
@@ -54,7 +60,33 @@
 		</section>
 	{/if}
 
-	{#if session}
+	{#if profileHub && fleet.stageKind === 'hub'}
+		<section class="rounded-md border border-border bg-card p-3 space-y-2 text-xs">
+			<div class="font-semibold text-foreground">Instância Antigravity</div>
+			<dl class="space-y-2">
+				<div class="flex justify-between gap-2">
+					<dt class="text-muted-foreground">Porta</dt>
+					<dd class="font-mono tabular-nums text-foreground">{profileHub.port}</dd>
+				</div>
+				<div class="flex justify-between gap-2">
+					<dt class="text-muted-foreground">Embed</dt>
+					<dd class="font-mono tabular-nums text-foreground">{profileHub.embed_port}</dd>
+				</div>
+				<div class="flex justify-between gap-2">
+					<dt class="text-muted-foreground">PID</dt>
+					<dd class="font-mono tabular-nums text-foreground">{profileHub.pid || '—'}</dd>
+				</div>
+				{#if profileHub.cwd}
+					<div class="space-y-1 pt-1 border-t border-border">
+						<dt class="text-muted-foreground">Diretório</dt>
+						<dd class="font-mono text-xs text-foreground break-all">
+							{shortPath(profileHub.cwd, 48)}
+						</dd>
+					</div>
+				{/if}
+			</dl>
+		</section>
+	{:else if session}
 		<section class="rounded-md border border-border bg-card p-3 space-y-2 text-xs">
 			<div class="font-semibold text-foreground">Telemetria da Sessão</div>
 			<dl class="space-y-2">
@@ -87,7 +119,16 @@
 	<section class="space-y-2">
 		<div class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Ações</div>
 		<div class="flex flex-col gap-2">
-			{#if session}
+			{#if profileHub && fleet.stageKind === 'hub'}
+				<button
+					type="button"
+					onclick={() => void fleet.openHubFailover(profileHub.profile, profileHub.cwd)}
+					class="flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-xs font-medium text-primary-foreground hover:opacity-90 tactile-press"
+				>
+					<ArrowLeftRight class="size-4" aria-hidden="true" />
+					<span>Trocar Conta</span>
+				</button>
+			{:else if session}
 				<button
 					type="button"
 					onclick={() => void fleet.openFailover(session.id)}
@@ -97,7 +138,34 @@
 					<span>Trocar Conta</span>
 				</button>
 			{/if}
+
 			{#if profile}
+				<button
+					type="button"
+					onclick={() => void fleet.openAntigravityGui(profile.name)}
+					class="flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs font-medium text-foreground hover:bg-hover tactile-press"
+				>
+					<Sparkles class="size-4" aria-hidden="true" />
+					<span>Abrir na tela (Antigravity)</span>
+				</button>
+				{#if profileHub}
+					<button
+						type="button"
+						onclick={() => void openExternalUrl(profileHub.url)}
+						class="flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs font-medium text-foreground hover:bg-hover tactile-press"
+					>
+						<ExternalLink class="size-4" aria-hidden="true" />
+						<span>Abrir no navegador</span>
+					</button>
+					<button
+						type="button"
+						onclick={() => void fleet.popoutHub(profileHub)}
+						class="flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs font-medium text-foreground hover:bg-hover tactile-press"
+					>
+						<AppWindow class="size-4" aria-hidden="true" />
+						<span>Destacar Antigravity</span>
+					</button>
+				{/if}
 				<button
 					type="button"
 					onclick={() => void fleet.launchIde(profile.name)}
@@ -106,16 +174,18 @@
 					<Laptop class="size-4" aria-hidden="true" />
 					<span>Abrir no Antigravity IDE</span>
 				</button>
+			{/if}
+
+			{#if profileHub && fleet.stageKind === 'hub'}
 				<button
 					type="button"
-					onclick={() => void fleet.openHub(profile.name)}
-					class="flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs font-medium text-foreground hover:bg-hover tactile-press"
+					onclick={() => void fleet.closeAntigravityGui(profileHub.profile)}
+					class="flex items-center gap-2 rounded-md border border-status-blocked bg-status-blocked-soft px-3 py-2 text-xs font-medium text-status-blocked hover:opacity-90 tactile-press"
 				>
-					<Terminal class="size-4" aria-hidden="true" />
-					<span>Abrir agy --hub</span>
+					<Trash2 class="size-4" aria-hidden="true" />
+					<span>Fechar instância</span>
 				</button>
-			{/if}
-			{#if session}
+			{:else if session}
 				<button
 					type="button"
 					onclick={() => void fleet.restartSession(session)}

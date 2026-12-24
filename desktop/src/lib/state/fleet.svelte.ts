@@ -5,6 +5,7 @@ import { ApiClient } from '$lib/api/client';
 import {
 	getDaemonConfig,
 	openExternalUrl,
+	openPopoutHubWindow,
 	openPopoutWindow,
 	pickFolder,
 	sendAttentionNotification
@@ -31,9 +32,11 @@ import type {
 	DaemonConfig,
 	DeckLayout,
 	FailoverMode,
+	HubInstance,
 	ProfileInfo,
 	QuotaServerPayload,
 	RouteCandidate,
+	StageKind,
 	StageMode,
 	WorktreeInfo
 } from '$lib/types';
@@ -66,12 +69,16 @@ export class FleetState {
 	authStatuses = $state.raw<AuthProfileStatus[]>([]);
 	quotas = $state.raw<QuotaServerPayload[]>([]);
 	sessions = $state.raw<AgentSession[]>([]);
+	hubs = $state.raw<HubInstance[]>([]);
+	hubLoading = $state<Record<string, boolean>>({});
 	worktrees = $state.raw<WorktreeInfo[]>([]);
 	decks = $state.raw<DeckLayout[]>([DEFAULT_DECK]);
 	activeDeckId = $state('default');
 	extraProjects = $state<string[]>([]);
 
 	stageMode = $state<StageMode>('dashboard');
+	stageKind = $state<StageKind>('hub');
+	activeHubProfile = $state<string | null>(null);
 	selectedSessionId = $state<string | null>(null);
 	selectedProfileName = $state<string | null>(null);
 	sidebarOpen = $state(true);
@@ -80,6 +87,8 @@ export class FleetState {
 	ecoMode = $state(false);
 
 	failoverSessionId = $state<string | null>(null);
+	failoverHubProfile = $state<string | null>(null);
+	failoverHubCwd = $state<string | undefined>(undefined);
 	failoverCandidates = $state.raw<RouteCandidate[]>([]);
 	goToOpen = $state(false);
 	newProfileOpen = $state(false);
@@ -105,6 +114,18 @@ export class FleetState {
 		this.decks.find((d) => d.id === this.activeDeckId) ?? this.decks[0] ?? DEFAULT_DECK
 	);
 
+	hubMap = $derived.by(() => {
+		const map = new SvelteMap<string, HubInstance>();
+		for (const hub of this.hubs) {
+			map.set(hub.profile, hub);
+		}
+		return map;
+	});
+
+	activeHub = $derived(
+		this.hubs.find((h) => h.profile === this.activeHubProfile) ?? this.hubs[0] ?? null
+	);
+
 	activeSessions = $derived(this.sessions.filter((s) => s.status === 'running'));
 
 	selectedSession = $derived(
@@ -116,7 +137,10 @@ export class FleetState {
 
 	selectedProfile = $derived(
 		this.profiles.find(
-			(p) => p.name === (this.selectedProfileName ?? this.selectedSession?.profile)
+			(p) =>
+				p.name ===
+				(this.selectedProfileName ??
+					(this.stageKind === 'hub' ? this.activeHub?.profile : this.selectedSession?.profile))
 		) ??
 			this.profiles[0] ??
 			null
@@ -182,13 +206,23 @@ export class FleetState {
 				const patch = applySSEPayload(evt.type, evt.data, {
 					profiles: this.profiles,
 					quotas: this.quotas,
-					sessions: this.sessions
+					sessions: this.sessions,
+					hubs: this.hubs
 				});
 				if (patch.profiles) this.profiles = patch.profiles;
 				if (patch.quotas) this.quotas = patch.quotas;
 				if (patch.sessions) {
 					this.sessions = patch.sessions;
 					this.notifyCriticalChanges(patch.sessions);
+				}
+				if (patch.hubs) {
+					this.hubs = patch.hubs;
+					if (
+						!this.activeHubProfile ||
+						!patch.hubs.some((h) => h.profile === this.activeHubProfile)
+					) {
+						this.activeHubProfile = patch.hubs[0]?.profile ?? null;
+					}
 				}
 				if (evt.type === 'auth') {
 					void this.api
@@ -215,12 +249,13 @@ export class FleetState {
 	}
 
 	async refreshAll(): Promise<void> {
-		const [profilesRes, authRes, quotaRes, sessionsRes, worktreesRes, decksRes] =
+		const [profilesRes, authRes, quotaRes, sessionsRes, hubsRes, worktreesRes, decksRes] =
 			await Promise.allSettled([
 				this.api.listProfiles(),
 				this.api.getAuthStatus(),
 				this.api.getQuota(),
 				this.api.listSessions(),
+				this.api.listHubs(),
 				this.api.listWorktrees(),
 				this.api.listDecks()
 			]);
@@ -232,6 +267,12 @@ export class FleetState {
 			this.sessions = sessionsRes.value;
 			if (!this.selectedSessionId && sessionsRes.value.length > 0) {
 				this.selectedSessionId = sessionsRes.value[0].id;
+			}
+		}
+		if (hubsRes.status === 'fulfilled') {
+			this.hubs = hubsRes.value;
+			if (!this.activeHubProfile && hubsRes.value.length > 0) {
+				this.activeHubProfile = hubsRes.value[0].profile;
 			}
 		}
 		if (worktreesRes.status === 'fulfilled') this.worktrees = worktreesRes.value;
@@ -267,8 +308,28 @@ export class FleetState {
 		this.stageMode = mode;
 	}
 
+	setStageKind(kind: StageKind): void {
+		this.stageKind = kind;
+	}
+
+	selectHub(profile: string, focus = false): void {
+		this.activeHubProfile = profile;
+		this.selectedProfileName = profile;
+		this.stageKind = 'hub';
+		if (focus) this.stageMode = 'focus';
+	}
+
+	stepHub(delta: number): void {
+		const list = this.hubs;
+		if (list.length === 0) return;
+		const idx = list.findIndex((h) => h.profile === this.activeHub?.profile);
+		const nextIdx = idx < 0 ? 0 : (idx + delta + list.length) % list.length;
+		this.selectHub(list[nextIdx].profile);
+	}
+
 	selectSession(id: string, focus = false): void {
 		this.selectedSessionId = id;
+		this.stageKind = 'terminal';
 		const session = this.sessions.find((s) => s.id === id);
 		if (session) this.selectedProfileName = session.profile;
 		if (focus) this.stageMode = 'focus';
@@ -320,6 +381,7 @@ export class FleetState {
 			this.sessions = [created, ...this.sessions.filter((s) => s.id !== created.id)];
 			this.selectedSessionId = created.id;
 			this.selectedProfileName = created.profile;
+			this.stageKind = 'terminal';
 			if (this.stageMode === 'dashboard') this.stageMode = 'grid';
 			this.newSessionOpen = false;
 			toast.success(`Sessão agy iniciada (${created.profile})`);
@@ -352,12 +414,28 @@ export class FleetState {
 	}
 
 	async openFailover(sessionId: string): Promise<void> {
+		this.failoverHubProfile = null;
+		this.failoverHubCwd = undefined;
 		this.failoverSessionId = sessionId;
 		const session = this.sessions.find((s) => s.id === sessionId);
 		const local = rankFailoverCandidates(this.profiles, this.quotaMap, session?.profile);
 		this.failoverCandidates = local;
 		try {
 			const remote = await this.api.getRouteCandidates('', session ? [session.profile] : []);
+			if (remote.length > 0) this.failoverCandidates = remote;
+		} catch {
+			// Keep locally computed candidate ranking when backend route endpoint is offline
+		}
+	}
+
+	async openHubFailover(profile: string, cwd?: string): Promise<void> {
+		this.failoverSessionId = null;
+		this.failoverHubProfile = profile;
+		this.failoverHubCwd = cwd;
+		const local = rankFailoverCandidates(this.profiles, this.quotaMap, profile);
+		this.failoverCandidates = local;
+		try {
+			const remote = await this.api.getRouteCandidates('', [profile]);
 			if (remote.length > 0) this.failoverCandidates = remote;
 		} catch {
 			// Keep locally computed candidate ranking when backend route endpoint is offline
@@ -425,16 +503,93 @@ export class FleetState {
 		}
 	}
 
-	async openHub(profile: string): Promise<void> {
-		try {
-			const res = await this.api.openProfileHub(profile);
-			if (res.url) {
-				await openExternalUrl(res.url);
-			}
-			toast.success(`agy --hub aberto (${profile})`);
-		} catch (err) {
-			toast.error('Erro ao abrir hub', { description: String(err) });
+	async openAntigravityGui(
+		profile: string,
+		cwd?: string,
+		focusMode = false
+	): Promise<HubInstance | null> {
+		const target = profile || pickBestHealthyProfile(this.profiles, this.quotaMap);
+		if (!target) {
+			toast.error('Nenhuma conta disponível', {
+				description: 'Crie e autentique uma conta primeiro.'
+			});
+			return null;
 		}
+		const existing = this.hubs.find((h) => h.profile === target);
+		if (existing && !cwd) {
+			this.activeHubProfile = existing.profile;
+			this.selectedProfileName = existing.profile;
+			this.stageKind = 'hub';
+			if (this.stageMode === 'dashboard' || focusMode) {
+				this.stageMode = focusMode || this.hubs.length <= 1 ? 'focus' : 'grid';
+			}
+			return existing;
+		}
+
+		this.hubLoading = { ...this.hubLoading, [target]: true };
+		try {
+			const hub = await this.api.openProfileHub(target, cwd);
+			const nextHubs = [hub, ...this.hubs.filter((h) => h.profile !== hub.profile)];
+			this.hubs = nextHubs;
+			this.activeHubProfile = hub.profile;
+			this.selectedProfileName = hub.profile;
+			this.stageKind = 'hub';
+			if (this.stageMode === 'dashboard' || focusMode) {
+				this.stageMode = focusMode || nextHubs.length <= 1 ? 'focus' : 'grid';
+			}
+			toast.success(`Antigravity aberto na tela (${hub.profile})`);
+			return hub;
+		} catch (err) {
+			toast.error('Erro ao abrir Antigravity', { description: String(err) });
+			return null;
+		} finally {
+			const nextLoading = { ...this.hubLoading };
+			delete nextLoading[target];
+			this.hubLoading = nextLoading;
+		}
+	}
+
+	async closeAntigravityGui(profile: string): Promise<void> {
+		try {
+			await this.api.stopProfileHub(profile);
+			const remaining = this.hubs.filter((h) => h.profile !== profile);
+			this.hubs = remaining;
+			if (this.activeHubProfile === profile) {
+				this.activeHubProfile = remaining[0]?.profile ?? null;
+			}
+			if (remaining.length === 0 && this.sessions.length > 0 && this.stageMode !== 'dashboard') {
+				this.stageKind = 'terminal';
+			}
+			toast.success(`Instância Antigravity fechada (${profile})`);
+		} catch (err) {
+			toast.error('Erro ao fechar Antigravity', { description: String(err) });
+		}
+	}
+
+	async switchHubAccount(
+		fromProfile: string,
+		toProfile: string,
+		cwd?: string,
+		closeSource = false
+	): Promise<void> {
+		if (!toProfile) return;
+		const opened = await this.openAntigravityGui(toProfile, cwd, this.stageMode === 'focus');
+		if (!opened) return;
+		if (closeSource && fromProfile && fromProfile !== toProfile) {
+			await this.closeAntigravityGui(fromProfile);
+		}
+		this.failoverHubProfile = null;
+		this.failoverHubCwd = undefined;
+		toast.success(`Antigravity alternado para ${toProfile}`);
+	}
+
+	async openHub(profile: string): Promise<void> {
+		await this.openAntigravityGui(profile);
+	}
+
+	async popoutHub(hub: HubInstance): Promise<void> {
+		const ok = await openPopoutHubWindow(hub.profile, `Antigravity — ${hub.profile}`);
+		if (!ok) toast.error('Não foi possível destacar janela do Antigravity');
 	}
 
 	async popoutSession(session: AgentSession): Promise<void> {

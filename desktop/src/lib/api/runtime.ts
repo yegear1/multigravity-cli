@@ -78,6 +78,23 @@ export async function openPopoutWindow(sessionId: string, title: string): Promis
 	return false;
 }
 
+export async function openPopoutHubWindow(profile: string, title: string): Promise<boolean> {
+	if (isTauriRuntime()) {
+		try {
+			await tauriInvoke('open_popout_hub_window', { profile, title });
+			return true;
+		} catch {
+			return false;
+		}
+	}
+	if (typeof window !== 'undefined') {
+		const url = `${window.location.origin}${window.location.pathname}?popout_hub=${encodeURIComponent(profile)}`;
+		window.open(url, `mg-popout-hub-${profile}`, 'width=1200,height=800');
+		return true;
+	}
+	return false;
+}
+
 export async function windowMinimize(): Promise<void> {
 	if (!isTauriRuntime()) return;
 	const { getCurrentWindow } = await import('@tauri-apps/api/window');

@@ -4,11 +4,14 @@ import DashboardView from '$lib/components/DashboardView.svelte';
 import { buildQuotaMap } from '$lib/state/fleet';
 
 describe('DashboardView', () => {
-	it('renders KPI strip and session/account cards with actions', async () => {
+	it('renders KPI strip, open hubs, and session/account cards with actions', async () => {
 		const onfocussession = vi.fn();
 		const onfailover = vi.fn();
 		const onlaunchide = vi.fn();
 		const onnewsession = vi.fn();
+		const onopenhub = vi.fn();
+		const onfocushub = vi.fn();
+		const onfailoverhub = vi.fn();
 
 		const quotaMap = buildQuotaMap([
 			{ profile: 'alpha', five_hour_pct: 84, weekly_pct: 70 },
@@ -20,6 +23,18 @@ describe('DashboardView', () => {
 				profiles: [
 					{ name: 'alpha', path: '/p/alpha', is_running: true, type: 'auth-only' },
 					{ name: 'beta', path: '/p/beta', is_running: false, type: 'full' }
+				],
+				hubs: [
+					{
+						profile: 'alpha',
+						url: 'http://127.0.0.1:4100',
+						embed_url: 'http://127.0.0.1:4101',
+						port: 4100,
+						embed_port: 4101,
+						pid: 555,
+						cwd: '/repo/deck',
+						started_at: '2026-12-24T12:00:00Z'
+					}
 				],
 				sessions: [
 					{
@@ -47,21 +62,43 @@ describe('DashboardView', () => {
 				onnewsession,
 				onfocussession,
 				onfailover,
-				onlaunchide
+				onlaunchide,
+				onopenhub,
+				onfocushub,
+				onfailoverhub
 			}
 		});
 
 		expect(screen.getByText('1/2')).toBeInTheDocument();
 		expect(screen.getByText('62%')).toBeInTheDocument();
 		expect(screen.getByText('512 MB')).toBeInTheDocument();
+		expect(screen.getByText('Instâncias Antigravity Abertas (1)')).toBeInTheDocument();
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Focar' }));
+		const focusButtons = screen.getAllByRole('button', { name: 'Focar' });
+		await fireEvent.click(focusButtons[0]);
+		expect(onfocushub).toHaveBeenCalledWith('alpha');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Trocar Conta' }));
+		expect(onfailoverhub).toHaveBeenCalledWith('alpha', '/repo/deck');
+
+		await fireEvent.click(focusButtons[1]);
 		expect(onfocussession).toHaveBeenCalledWith('s1');
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Trocar' }));
 		expect(onfailover).toHaveBeenCalledWith('s1');
 
-		await fireEvent.click(screen.getByRole('button', { name: /Nova sessão agy/i }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Abrir Antigravity' }));
+		expect(onopenhub).toHaveBeenCalledWith('');
+
+		await fireEvent.click(screen.getByRole('button', { name: /\+ Terminal CLI/i }));
 		expect(onnewsession).toHaveBeenCalledWith('');
+
+		const openButtons = screen.getAllByRole('button', { name: 'Abrir na tela' });
+		await fireEvent.click(openButtons[0]);
+		expect(onopenhub).toHaveBeenCalledWith('alpha');
+
+		const ideButtons = screen.getAllByRole('button', { name: 'IDE' });
+		await fireEvent.click(ideButtons[1]);
+		expect(onlaunchide).toHaveBeenCalledWith('beta');
 	});
 });

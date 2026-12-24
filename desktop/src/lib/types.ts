@@ -2,6 +2,19 @@ export type AttentionState = 'blocked' | 'quota_exhausted' | 'working' | 'done' 
 
 export type StageMode = 'dashboard' | 'grid' | 'master' | 'focus';
 
+export type StageKind = 'hub' | 'terminal';
+
+export interface HubInstance {
+	profile: string;
+	url: string;
+	embed_url: string;
+	port: number;
+	embed_port: number;
+	pid: number;
+	cwd?: string;
+	started_at: string;
+}
+
 export type FailoverMode = 'handoff' | 'warm_db';
 
 export interface DaemonConfig {
@@ -179,7 +192,8 @@ export interface DeckLayout {
 }
 
 export interface SSEEventPayload {
-	type: 'init' | 'profiles' | 'quota' | 'alerts' | 'agent_state' | 'auth' | 'action' | 'ping';
+	type:
+		'init' | 'profiles' | 'quota' | 'alerts' | 'agent_state' | 'hubs' | 'auth' | 'action' | 'ping';
 	data: unknown;
 }
 

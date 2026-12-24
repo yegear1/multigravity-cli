@@ -26,7 +26,7 @@
 			<span
 				class="rounded-full bg-card border border-border px-2 py-1 text-xs font-mono tabular-nums text-foreground"
 			>
-				{fleet.activeSessions.length}/{fleet.sessions.length}
+				{fleet.hubs.length} GUI · {fleet.activeSessions.length} CLI
 			</span>
 		</div>
 		<div class="flex items-center justify-between text-xs">
@@ -153,8 +153,12 @@
 							{profile}
 							auth={fleet.authMap.get(profile.name)}
 							quota={fleet.quotaMap.get(profile.name)}
+							hub={fleet.hubMap.get(profile.name)}
+							hubLoading={Boolean(fleet.hubLoading[profile.name])}
+							hubActive={fleet.stageKind === 'hub' && fleet.activeHub?.profile === profile.name}
 							selected={fleet.selectedProfileName === profile.name}
 							onselect={(name) => (fleet.selectedProfileName = name)}
+							onopenhub={(name) => void fleet.openAntigravityGui(name)}
 							onlogin={(name) => void fleet.startLogin(name)}
 						/>
 					{/each}

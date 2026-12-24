@@ -6,6 +6,7 @@ import type {
 	CreateSessionInput,
 	DeckLayout,
 	HandoffInput,
+	HubInstance,
 	ProfileInfo,
 	QuotaServerPayload,
 	RouteCandidate,
@@ -114,10 +115,25 @@ export class ApiClient {
 		});
 	}
 
-	async openProfileHub(name: string): Promise<{ url?: string; port?: number; pid?: number }> {
-		return this.request(`/api/v1/profiles/${encodeURIComponent(name)}/hub`, {
-			method: 'POST'
+	async listHubs(): Promise<HubInstance[]> {
+		const data = await this.request<HubInstance[] | null>('/api/v1/hubs');
+		return Array.isArray(data) ? data : [];
+	}
+
+	async openProfileHub(name: string, cwd?: string): Promise<HubInstance> {
+		return this.request<HubInstance>(`/api/v1/profiles/${encodeURIComponent(name)}/hub`, {
+			method: 'POST',
+			body: JSON.stringify(cwd ? { cwd } : {})
 		});
+	}
+
+	async stopProfileHub(name: string): Promise<{ profile: string; stopped: boolean }> {
+		return this.request<{ profile: string; stopped: boolean }>(
+			`/api/v1/profiles/${encodeURIComponent(name)}/hub`,
+			{
+				method: 'DELETE'
+			}
+		);
 	}
 
 	async getAuthStatus(): Promise<AuthProfileStatus[]> {
