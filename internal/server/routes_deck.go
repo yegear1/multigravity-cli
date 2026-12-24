@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ye-dev/multigravity-cli/internal/agent"
@@ -28,9 +28,114 @@ import (
 	"github.com/ye-dev/multigravity-cli/internal/quota"
 )
 
-const hubStartupTimeout = 15 * time.Second
+const (
+	hubStartupTimeout    = 30 * time.Second
+	hubOutputTailMax     = 2048
+	hubScanOverlapBytes  = 512
+)
 
-var hubURLRegex = regexp.MustCompile(`https?://(?:localhost|127\.0\.0\.1):[0-9]+[^\s"'<>]*`)
+var (
+	hubURLRegex     = regexp.MustCompile(`https?://(?:localhost|127\.0\.0\.1):[0-9]+[^\s"'<>]*`)
+	ansiEscapeRegex = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+	hubTokenRegex   = regexp.MustCompile(`(#t=)[^\s"'<>]+`)
+)
+
+type hubOutputTail struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (b *hubOutputTail) Write(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf = append(b.buf, p...)
+	if len(b.buf) > hubOutputTailMax {
+		b.buf = append([]byte(nil), b.buf[len(b.buf)-hubOutputTailMax:]...)
+	}
+}
+
+func (b *hubOutputTail) String() string {
+	b.mu.Lock()
+	raw := string(b.buf)
+	b.mu.Unlock()
+	return sanitizeHubOutput(raw)
+}
+
+func sanitizeHubOutput(raw string) string {
+	cleaned := ansiEscapeRegex.ReplaceAllString(raw, "")
+	cleaned = hubTokenRegex.ReplaceAllString(cleaned, "${1}[REDACTED]")
+	cleaned = strings.TrimSpace(cleaned)
+	if cleaned == "" {
+		return ""
+	}
+	lines := strings.Split(cleaned, "\n")
+	compact := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			compact = append(compact, trimmed)
+		}
+	}
+	joined := strings.Join(compact, " | ")
+	if len(joined) > hubOutputTailMax {
+		joined = joined[len(joined)-hubOutputTailMax:]
+	}
+	return joined
+}
+
+func extractHubURL(raw string) string {
+	cleaned := ansiEscapeRegex.ReplaceAllString(raw, "")
+	return hubURLRegex.FindString(cleaned)
+}
+
+func extractCompleteHubURL(raw string, atEOF bool) string {
+	cleaned := ansiEscapeRegex.ReplaceAllString(raw, "")
+	loc := hubURLRegex.FindStringIndex(cleaned)
+	if loc == nil {
+		return ""
+	}
+	if !atEOF && loc[1] == len(cleaned) {
+		return ""
+	}
+	return cleaned[loc[0]:loc[1]]
+}
+
+func scanHubOutput(r io.Reader, urlCh chan<- string, tail *hubOutputTail) {
+	buf := make([]byte, 4096)
+	var window string
+	found := false
+
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			if tail != nil {
+				tail.Write(chunk)
+			}
+			if !found {
+				window += string(chunk)
+			}
+		}
+		if !found && window != "" {
+			if match := extractCompleteHubURL(window, err != nil); match != "" {
+				found = true
+				select {
+				case urlCh <- match:
+				default:
+				}
+				window = ""
+			} else if len(window) > hubScanOverlapBytes {
+				window = window[len(window)-hubScanOverlapBytes:]
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
 
 // HubInstance describes a running agy --hub process and its iframe-safe embed proxy.
 type HubInstance struct {
@@ -527,6 +632,7 @@ func (s *Server) handleProfileHub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	env = setEnvVar(env, "BROWSER", "true")
+	env = setEnvVar(env, "NO_COLOR", "1")
 
 	pr, pw := io.Pipe()
 	cmd := exec.Command(agyPath, "--hub", "--hub-port", strconv.Itoa(port))
@@ -545,22 +651,13 @@ func (s *Server) handleProfileHub(w http.ResponseWriter, r *http.Request) {
 	}
 
 	done := make(chan struct{})
+	readDone := make(chan struct{})
 	urlCh := make(chan string, 1)
+	outputTail := &hubOutputTail{}
 
 	go func() {
-		scanner := bufio.NewScanner(pr)
-		found := false
-		for scanner.Scan() {
-			if !found {
-				if match := hubURLRegex.FindString(scanner.Text()); match != "" {
-					found = true
-					select {
-					case urlCh <- match:
-					default:
-					}
-				}
-			}
-		}
+		defer close(readDone)
+		scanHubOutput(pr, urlCh, outputTail)
 	}()
 
 	go func() {
@@ -592,13 +689,25 @@ func (s *Server) handleProfileHub(w http.ResponseWriter, r *http.Request) {
 	select {
 	case hubURL = <-urlCh:
 	case <-done:
-		s.writeError(w, http.StatusInternalServerError, "agy hub exited before publishing local URL")
+		select {
+		case <-readDone:
+		case <-time.After(200 * time.Millisecond):
+		}
+		msg := "agy hub exited before publishing local URL"
+		if detail := outputTail.String(); detail != "" {
+			msg = fmt.Sprintf("%s (output: %s)", msg, detail)
+		}
+		s.writeError(w, http.StatusInternalServerError, msg)
 		return
 	case <-timer.C:
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
-		s.writeError(w, http.StatusGatewayTimeout, "timed out waiting for agy hub local URL")
+		msg := "timed out waiting for agy hub local URL"
+		if detail := outputTail.String(); detail != "" {
+			msg = fmt.Sprintf("%s (output: %s)", msg, detail)
+		}
+		s.writeError(w, http.StatusGatewayTimeout, msg)
 		return
 	case <-r.Context().Done():
 		if cmd.Process != nil {

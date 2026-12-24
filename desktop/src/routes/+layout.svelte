@@ -21,4 +21,4 @@
 </script>
 
 {@render children()}
-<Toaster position="bottom-right" richColors />
+<Toaster position="bottom-right" richColors closeButton closeButtonAriaLabel="Fechar notificação" />

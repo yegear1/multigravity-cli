@@ -994,3 +994,70 @@ func TestHubListDeleteAndSSEInit(t *testing.T) {
 		t.Fatalf("expected 400 for invalid profile name on DELETE, got %d", rec.Code)
 	}
 }
+
+func TestScanHubOutputAndSanitize(t *testing.T) {
+	// ANSI-wrapped URL
+	ansiLine := "  \x1b[32m➜\x1b[0m  Open in your browser:  \x1b[36mhttp://localhost:45990/#t=secret123\x1b[0m\n"
+	if got := extractHubURL(ansiLine); got != "http://localhost:45990/#t=secret123" {
+		t.Fatalf("extractHubURL with ANSI = %q, want clean URL", got)
+	}
+
+	// Chunk-split URL including token across Read boundary
+	pr, pw := io.Pipe()
+	urlCh := make(chan string, 1)
+	tail := &hubOutputTail{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		scanHubOutput(pr, urlCh, tail)
+	}()
+
+	_, _ = pw.Write([]byte("Starting...\n  Open: http://localhost:45991/#t=part1"))
+	time.Sleep(15 * time.Millisecond)
+	select {
+	case got := <-urlCh:
+		t.Fatalf("should not emit incomplete URL before delimiter/EOF, got %q", got)
+	default:
+	}
+	_, _ = pw.Write([]byte("part2\n"))
+	_ = pw.Close()
+
+	select {
+	case got := <-urlCh:
+		if got != "http://localhost:45991/#t=part1part2" {
+			t.Fatalf("scanHubOutput split URL = %q, want full URL", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for split hub URL")
+	}
+	<-done
+
+	// Tail redacts token and strips ANSI codes
+	if got := tail.String(); strings.Contains(got, "part1part2") || !strings.Contains(got, "#t=[REDACTED]") {
+		t.Fatalf("expected redacted token in tail, got %q", got)
+	}
+
+	// Tail without trailing newline still resolves on EOF
+	urlChEOF := make(chan string, 1)
+	scanHubOutput(strings.NewReader("http://127.0.0.1:41234/#t=eof-tok"), urlChEOF, nil)
+	select {
+	case got := <-urlChEOF:
+		if got != "http://127.0.0.1:41234/#t=eof-tok" {
+			t.Fatalf("EOF URL = %q, want full URL", got)
+		}
+	default:
+		t.Fatal("expected URL to be emitted on EOF without trailing newline")
+	}
+
+	// Long output without URL preserves bounded sanitized tail
+	longTail := &hubOutputTail{}
+	longReader := strings.NewReader(strings.Repeat("x", hubOutputTailMax+200) + "\nauth required")
+	urlChNone := make(chan string, 1)
+	scanHubOutput(longReader, urlChNone, longTail)
+	if len(longTail.String()) > hubOutputTailMax {
+		t.Fatalf("expected tail <= %d bytes, got %d", hubOutputTailMax, len(longTail.String()))
+	}
+	if !strings.HasSuffix(longTail.String(), "auth required") {
+		t.Fatalf("expected tail to keep final diagnostic line, got %q", longTail.String())
+	}
+}
