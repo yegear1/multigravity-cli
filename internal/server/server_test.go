@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1780,6 +1781,43 @@ func TestWorktreeServerEndpoints(t *testing.T) {
 	defer pruneResp.Body.Close()
 	if pruneResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200, got %d", pruneResp.StatusCode)
+	}
+}
+
+func TestListWorktreesOutsideGitRepo(t *testing.T) {
+	srv, _ := setupTestServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	nonGitDir := t.TempDir()
+	t.Chdir(nonGitDir)
+
+	// 1. Omitted ?repo= when cwd is outside a Git repo returns 200 with [].
+	resp, err := http.Get(ts.URL + "/api/v1/worktrees")
+	if err != nil {
+		t.Fatalf("failed to GET /api/v1/worktrees: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 when repo is omitted outside git repo, got %d", resp.StatusCode)
+	}
+	var listResp APIResponse
+	if err := json.NewDecoder(resp.Body).Decode(&listResp); err != nil {
+		t.Fatalf("failed to decode list response: %v", err)
+	}
+	dataList, ok := listResp.Data.([]any)
+	if !ok || len(dataList) != 0 {
+		t.Fatalf("expected empty list, got: %#v", listResp.Data)
+	}
+
+	// 2. Explicit ?repo= pointing outside a Git repo still returns 400.
+	badResp, err := http.Get(ts.URL + "/api/v1/worktrees?repo=" + url.QueryEscape(nonGitDir))
+	if err != nil {
+		t.Fatalf("failed to GET /api/v1/worktrees?repo=...: %v", err)
+	}
+	defer badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 when explicit repo is outside git repo, got %d", badResp.StatusCode)
 	}
 }
 

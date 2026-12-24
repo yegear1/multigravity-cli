@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -40,9 +41,13 @@ type DeleteWorktreeRequest struct {
 // Worktree Handlers
 
 func (s *Server) handleListWorktrees(w http.ResponseWriter, r *http.Request) {
-	repo := r.URL.Query().Get("repo")
+	repo := strings.TrimSpace(r.URL.Query().Get("repo"))
 	list, err := worktree.ListWorktrees(repo)
 	if err != nil {
+		if repo == "" && errors.Is(err, worktree.ErrNotGitRepo) {
+			s.writeJSON(w, http.StatusOK, []worktree.Worktree{})
+			return
+		}
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

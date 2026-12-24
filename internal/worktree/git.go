@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -45,11 +46,14 @@ func runGit(dir string, args ...string) (string, error) {
 	return strings.TrimRight(stdout.String(), "\r\n"), nil
 }
 
+// ErrNotGitRepo is returned when a directory is not inside a Git repository.
+var ErrNotGitRepo = errors.New("not a git repository (or any parent up to mount point)")
+
 // FindRepoRoot determines the top-level directory of the Git repository for the given dir.
 func FindRepoRoot(dir string) (string, error) {
 	out, err := runGit(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return "", fmt.Errorf("not a git repository (or any parent up to mount point): %w", err)
+		return "", fmt.Errorf("%w: %w", ErrNotGitRepo, err)
 	}
 	return filepath.Clean(out), nil
 }
