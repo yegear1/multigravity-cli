@@ -10,10 +10,131 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
 const defaultLoginTimeout = 3 * time.Minute
+
+// PendingLogin represents an active loopback OAuth2 PKCE login flow started
+// without blocking or auto-opening a browser.
+type PendingLogin struct {
+	AuthURL     string
+	State       string
+	RedirectURI string
+	Wait        func(ctx context.Context) (Session, error)
+	Cancel      func()
+}
+
+// StartLoginFlow binds an ephemeral 127.0.0.1 callback listener for OAuth2 PKCE
+// and returns immediately with the authorization URL. The caller must invoke
+// either Wait (to exchange the callback code and persist credentials) or Cancel.
+func StartLoginFlow(ctx context.Context, profileName, profileDir string, opts Options) (*PendingLogin, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if opts.Timeout <= 0 {
+		opts.Timeout = defaultLoginTimeout
+	}
+	flowCtx, cancel := context.WithTimeout(ctx, opts.Timeout)
+
+	pkce, err := NewPKCE()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("failed to listen for oauth callback: %w", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	redirectURI := fmt.Sprintf("http://127.0.0.1:%d/callback", port)
+
+	codeCh := make(chan string, 1)
+	errCh := make(chan error, 1)
+	srv := &http.Server{
+		Handler:           callbackHandler(pkce.State, codeCh, errCh),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errorsIsClosed(err) {
+			select {
+			case errCh <- err:
+			default:
+			}
+		}
+	}()
+
+	var closeOnce sync.Once
+	cleanup := func() {
+		closeOnce.Do(func() {
+			cancel()
+			shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer shutCancel()
+			_ = srv.Shutdown(shutCtx)
+		})
+	}
+
+	authURL := AuthURL(redirectURI, pkce)
+	if opts.NotifyURL != nil {
+		opts.NotifyURL(authURL)
+	}
+
+	waitFn := func(waitCtx context.Context) (Session, error) {
+		defer cleanup()
+		if waitCtx == nil {
+			waitCtx = context.Background()
+		}
+
+		var code string
+		select {
+		case <-waitCtx.Done():
+			return Session{}, waitCtx.Err()
+		case <-flowCtx.Done():
+			if flowCtx.Err() == context.DeadlineExceeded {
+				return Session{}, fmt.Errorf("timed out waiting for oauth callback")
+			}
+			return Session{}, flowCtx.Err()
+		case err := <-errCh:
+			return Session{}, err
+		case code = <-codeCh:
+		}
+
+		tok, err := exchangeCode(flowCtx, opts.tokenURL(), code, pkce.Verifier, redirectURI)
+		if err != nil {
+			return Session{}, err
+		}
+		info, err := fetchUserInfo(flowCtx, opts.userInfoURL(), tok.AccessToken)
+		if err != nil {
+			return Session{}, err
+		}
+
+		expiry := time.Now().UTC().Add(time.Duration(tok.ExpiresIn) * time.Second).Format(time.RFC3339Nano)
+		cred := credentialFile{AuthMethod: authMethodConsumer}
+		cred.Token.AccessToken = tok.AccessToken
+		cred.Token.TokenType = tok.TokenType
+		if cred.Token.TokenType == "" {
+			cred.Token.TokenType = "Bearer"
+		}
+		cred.Token.RefreshToken = tok.RefreshToken
+		cred.Token.Expiry = expiry
+
+		if err := saveCredential(profileDir, cred, accountFile{Email: info.Email, Name: info.Name}); err != nil {
+			return Session{}, fmt.Errorf("failed to store profile credential: %w", err)
+		}
+		return Status(profileName, profileDir)
+	}
+
+	return &PendingLogin{
+		AuthURL:     authURL,
+		State:       pkce.State,
+		RedirectURI: redirectURI,
+		Wait:        waitFn,
+		Cancel:      cleanup,
+	}, nil
+}
 
 // Options controls a headless OAuth login.
 type Options struct {

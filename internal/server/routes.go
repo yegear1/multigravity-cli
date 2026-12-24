@@ -1,11 +1,13 @@
 package server
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -108,14 +110,70 @@ func queryString(r *http.Request, keys ...string) string {
 	return ""
 }
 
+func isAllowedLocalOrigin(origin string) bool {
+	if origin == "" {
+		return true
+	}
+	switch origin {
+	case "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost":
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "localhost" || host == "127.0.0.1"
+}
+
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		if s.cfg.AuthToken == "" {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		} else if origin := r.Header.Get("Origin"); origin != "" {
+			if !isAllowedLocalOrigin(origin) {
+				s.writeError(w, http.StatusForbidden, "forbidden origin")
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, HEAD")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-Requested-With, X-Profile, X-Routing-Strategy, X-Failover, x-api-key, anthropic-version, anthropic-beta")
 		w.Header().Set("Access-Control-Expose-Headers", "X-Profile-Used, X-Failover-Count, X-Remaining-Profiles, X-Routing-Strategy, X-Throttled, X-Throttle-Delay")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) authMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.cfg.AuthToken == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodOptions {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/health" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		provided := ""
+		if authHeader := strings.TrimSpace(r.Header.Get("Authorization")); len(authHeader) > 7 && strings.EqualFold(authHeader[:7], "Bearer ") {
+			provided = strings.TrimSpace(authHeader[7:])
+		}
+		if provided == "" {
+			provided = r.URL.Query().Get("token")
+		}
+
+		if subtle.ConstantTimeCompare([]byte(provided), []byte(s.cfg.AuthToken)) != 1 {
+			s.writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -158,6 +216,17 @@ func (s *Server) setupRoutes() {
 	s.registerPair("POST", "/profiles/{name}/restart", s.handleRestartProfile)
 	s.registerPair("POST", "/profiles/{name}/clean", s.handleCleanProfile)
 	s.registerPair("POST", "/profiles/{name}/rename", s.handleRenameProfile)
+	s.registerPair("POST", "/profiles/{name}/color", s.handleProfileColor)
+	s.registerPair("POST", "/profiles/{name}/hub", s.handleProfileHub)
+
+	s.registerPair("GET", "/auth/status", s.handleAuthStatusAll)
+	s.registerPair("GET", "/auth/{profile}/status", s.handleAuthStatusProfile)
+	s.registerPair("POST", "/auth/{profile}/login", s.handleAuthLogin)
+	s.registerPair("POST", "/auth/{profile}/logout", s.handleAuthLogout)
+
+	s.registerPair("GET", "/decks", s.handleListDecks)
+	s.registerPair("PUT", "/decks/{id}", s.handleUpsertDeck)
+	s.registerPair("DELETE", "/decks/{id}", s.handleDeleteDeck)
 
 	s.registerPair("GET", "/profiles/{name}/snapshots", s.handleListSnapshots)
 	s.registerPair("POST", "/profiles/{name}/snapshots", s.handleCreateSnapshot)
@@ -175,9 +244,13 @@ func (s *Server) setupRoutes() {
 	s.registerPair("GET", "/profiles/{name}/conversations", s.handleGetConversations)
 
 	s.registerPair("GET", "/quota", s.handleQuota)
+	s.registerPair("POST", "/quota/refresh", s.handleQuotaRefresh)
 	s.registerPair("GET", "/quota/history", s.handleQuotaHistory)
 	s.registerPair("GET", "/quota/{profile}/history", s.handleQuotaProfileHistory)
 	s.registerPair("GET", "/quota/{profile}", s.handleQuotaProfile)
+	s.registerPair("GET", "/route/candidates", s.handleRouteCandidates)
+	s.registerPair("GET", "/cooldowns", s.handleListCooldowns)
+	s.registerPair("DELETE", "/cooldowns", s.handleClearCooldowns)
 
 	s.registerPair("GET", "/alerts", s.handleAlerts)
 	s.registerPair("GET", "/alerts/{profile}", s.handleAlertsProfile)
@@ -220,8 +293,12 @@ func (s *Server) setupRoutes() {
 	s.registerPair("DELETE", "/agent/sessions/{id}", s.handleDeleteAgentSession)
 	s.registerPair("GET", "/agent/sessions/{id}/output", s.handleGetAgentSessionOutput)
 	s.registerPair("GET", "/agent/sessions/{id}/stream", s.handleStreamAgentSessionOutput)
+	s.registerPair("GET", "/agent/sessions/{id}/ws", s.handleAgentSessionWS)
 	s.registerPair("POST", "/agent/sessions/{id}/input", s.handleSendAgentSessionInput)
 	s.registerPair("POST", "/agent/sessions/{id}/resize", s.handleResizeAgentSession)
+	s.registerPair("POST", "/agent/sessions/{id}/seen", s.handleMarkAgentSessionSeen)
+	s.registerPair("POST", "/agent/sessions/{id}/report-session", s.handleReportAgentSession)
+	s.registerPair("POST", "/agent/sessions/{id}/handoff", s.handleHandoffAgentSession)
 
 	s.registerPair("GET", "/dispatch/tasks", s.handleListDispatchedTasks)
 	s.registerPair("POST", "/dispatch/tasks", s.handleCreateDispatchedTask)

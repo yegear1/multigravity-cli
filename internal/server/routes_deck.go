@@ -1,0 +1,448 @@
+package server
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ye-dev/multigravity-cli/internal/agent"
+	"github.com/ye-dev/multigravity-cli/internal/app"
+	"github.com/ye-dev/multigravity-cli/internal/config"
+	"github.com/ye-dev/multigravity-cli/internal/deck"
+	"github.com/ye-dev/multigravity-cli/internal/profile"
+	"github.com/ye-dev/multigravity-cli/internal/quota"
+)
+
+const hubStartupTimeout = 8 * time.Second
+
+var hubURLRegex = regexp.MustCompile(`https?://(?:localhost|127\.0\.0\.1):[0-9]+[^\s"'<>]*`)
+
+type profileColorRequest struct {
+	Color string `json:"color"`
+	Clear bool   `json:"clear,omitempty"`
+}
+
+// --- Deck endpoints ---
+
+func (s *Server) handleListDecks(w http.ResponseWriter, r *http.Request) {
+	decks, err := s.deckStore.List()
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if decks == nil {
+		decks = []deck.Deck{}
+	}
+	s.writeJSON(w, http.StatusOK, decks)
+}
+
+func (s *Server) handleUpsertDeck(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		s.writeError(w, http.StatusBadRequest, "deck id is required")
+		return
+	}
+
+	req, ok := bindJSON[deck.Deck](s, w, r)
+	if !ok {
+		return
+	}
+	req.ID = id
+
+	saved, err := s.deckStore.Upsert(*req)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if s.broker != nil {
+		s.broker.Broadcast(SSEEvent{
+			Event: "action",
+			Data: map[string]any{
+				"action":    "deck",
+				"type":      "upsert",
+				"id":        saved.ID,
+				"name":      saved.Name,
+				"timestamp": time.Now().UTC().Format(time.RFC3339),
+			},
+		})
+	}
+
+	s.writeJSON(w, http.StatusOK, saved)
+}
+
+func (s *Server) handleDeleteDeck(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := s.deckStore.Delete(id); err != nil {
+		if errors.Is(err, deck.ErrNotFound) {
+			s.writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		s.writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	if s.broker != nil {
+		s.broker.Broadcast(SSEEvent{
+			Event: "action",
+			Data: map[string]any{
+				"action":    "deck",
+				"type":      "delete",
+				"id":        id,
+				"timestamp": time.Now().UTC().Format(time.RFC3339),
+			},
+		})
+	}
+
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"id":      id,
+		"deleted": true,
+	})
+}
+
+// --- Quota refresh, routing & cooldown endpoints ---
+
+func (s *Server) handleQuotaRefresh(w http.ResponseWriter, r *http.Request) {
+	snap := s.quotaPoller.ForceRefresh(r.Context())
+	if snap.Profiles == nil {
+		snap.Profiles = []quota.ProfileQuotaItem{}
+	}
+	s.writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleRouteCandidates(w http.ResponseWriter, r *http.Request) {
+	model := strings.TrimSpace(r.URL.Query().Get("model"))
+	rawExclude := strings.TrimSpace(r.URL.Query().Get("exclude"))
+
+	excludeSet := make(map[string]bool)
+	firstExclude := ""
+	if rawExclude != "" {
+		for _, part := range strings.Split(rawExclude, ",") {
+			p := strings.TrimSpace(part)
+			if p == "" {
+				continue
+			}
+			if firstExclude == "" {
+				firstExclude = p
+			}
+			excludeSet[p] = true
+		}
+	}
+
+	candidates := s.quotaPoller.RankFailoverCandidates(firstExclude, model)
+	if len(excludeSet) > 1 {
+		filtered := make([]quota.FailoverCandidate, 0, len(candidates))
+		for _, c := range candidates {
+			if !excludeSet[c.Profile] {
+				filtered = append(filtered, c)
+			}
+		}
+		candidates = filtered
+	}
+	if candidates == nil {
+		candidates = []quota.FailoverCandidate{}
+	}
+	s.writeJSON(w, http.StatusOK, candidates)
+}
+
+func (s *Server) handleListCooldowns(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
+	entriesByTarget := make(map[string]quota.CooldownEntry)
+
+	// Read persisted shared cooldown pool file without modifying internal/quota.
+	if home := config.GetMultigravityHome(); home != "" {
+		poolPath := filepath.Join(home, ".multigravity", "cooldown-pool.json")
+		if raw, err := os.ReadFile(poolPath); err == nil && len(raw) > 0 {
+			var pool quota.CooldownPool
+			if json.Unmarshal(raw, &pool) == nil {
+				for target, entry := range pool.Entries {
+					if now.Before(entry.Until) {
+						if entry.Target == "" {
+							entry.Target = target
+						}
+						entriesByTarget[entry.Target] = entry
+					}
+				}
+			}
+		}
+	}
+
+	// Merge any active in-memory profile cooldowns visible in the poller snapshot.
+	if s.quotaPoller != nil {
+		snap := s.quotaPoller.Snapshot()
+		for _, item := range snap.Profiles {
+			if !item.InCooldown {
+				continue
+			}
+			target := "profile:" + item.Name
+			if _, exists := entriesByTarget[target]; exists {
+				continue
+			}
+			until, _ := time.Parse(time.RFC3339, item.CooldownUntil)
+			if !until.IsZero() && !now.Before(until) {
+				continue
+			}
+			entriesByTarget[target] = quota.CooldownEntry{
+				Target: target,
+				Until:  until,
+				Reason: item.CooldownReason,
+			}
+		}
+	}
+
+	list := make([]quota.CooldownEntry, 0, len(entriesByTarget))
+	for _, e := range entriesByTarget {
+		list = append(list, e)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].Target < list[j].Target
+	})
+	s.writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleClearCooldowns(w http.ResponseWriter, r *http.Request) {
+	quota.ResetSharedCooldowns()
+
+	if s.broker != nil {
+		s.broker.Broadcast(SSEEvent{
+			Event: "action",
+			Data: map[string]any{
+				"action":    "cooldowns",
+				"type":      "clear",
+				"timestamp": time.Now().UTC().Format(time.RFC3339),
+			},
+		})
+	}
+	if s.quotaPoller != nil {
+		baseCtx := s.ctx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		go s.quotaPoller.ForceRefresh(baseCtx)
+	}
+
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"cleared": true,
+	})
+}
+
+// --- Profile color & hub endpoints ---
+
+func (s *Server) handleProfileColor(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	if err := config.ValidateProfileName(name); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !profile.ProfileExists(name) {
+		s.writeError(w, http.StatusNotFound, fmt.Sprintf("profile %q does not exist", name))
+		return
+	}
+
+	req, ok := bindJSON[profileColorRequest](s, w, r)
+	if !ok {
+		return
+	}
+	if !req.Clear && strings.TrimSpace(req.Color) == "" {
+		s.writeError(w, http.StatusBadRequest, "color is required (or pass clear=true)")
+		return
+	}
+
+	if err := profile.ApplyProfileColor(name, req.Color, req.Clear); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if s.broker != nil {
+		s.broker.Broadcast(SSEEvent{
+			Event: "action",
+			Data: map[string]any{
+				"action":    "color",
+				"profile":   name,
+				"color":     req.Color,
+				"clear":     req.Clear,
+				"timestamp": time.Now().UTC().Format(time.RFC3339),
+			},
+		})
+		s.broker.CheckProfilesChange()
+	}
+
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"profile": name,
+		"color":   req.Color,
+		"clear":   req.Clear,
+	})
+}
+
+func (s *Server) handleProfileHub(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	if err := config.ValidateProfileName(name); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !profile.ProfileExists(name) {
+		s.writeError(w, http.StatusNotFound, fmt.Sprintf("profile %q does not exist", name))
+		return
+	}
+
+	// Reuse existing running hub process for this profile when alive.
+	s.hubMu.Lock()
+	if existing, ok := s.hubs[name]; ok && existing != nil {
+		select {
+		case <-existing.done:
+			delete(s.hubs, name)
+		default:
+			resp := map[string]any{
+				"profile": name,
+				"url":     existing.url,
+				"port":    existing.port,
+				"pid":     existing.pid,
+			}
+			s.hubMu.Unlock()
+			s.writeJSON(w, http.StatusOK, resp)
+			return
+		}
+	}
+	s.hubMu.Unlock()
+
+	agyPath, err := app.FindAgy()
+	if err != nil || agyPath == "" {
+		s.writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to locate agy binary: %v", err))
+		return
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to allocate free hub port: %v", err))
+		return
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	env, err := agent.BuildAgentEnv(agent.CreateSessionOptions{
+		Profile:   name,
+		Command:   agyPath,
+		DaemonURL: "http://" + s.Addr(),
+		APIToken:  s.cfg.AuthToken,
+	})
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to build isolated hub env: %v", err))
+		return
+	}
+
+	pr, pw := io.Pipe()
+	cmd := exec.Command(agyPath, "--hub", "--hub-port", strconv.Itoa(port))
+	cmd.Env = env
+	cmd.Stdout = pw
+	cmd.Stderr = pw
+
+	if err := cmd.Start(); err != nil {
+		_ = pw.Close()
+		_ = pr.Close()
+		s.writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to start agy hub: %v", err))
+		return
+	}
+
+	done := make(chan struct{})
+	urlCh := make(chan string, 1)
+
+	go func() {
+		scanner := bufio.NewScanner(pr)
+		found := false
+		for scanner.Scan() {
+			if !found {
+				if match := hubURLRegex.FindString(scanner.Text()); match != "" {
+					found = true
+					select {
+					case urlCh <- match:
+					default:
+					}
+				}
+			}
+		}
+	}()
+
+	go func() {
+		_ = cmd.Wait()
+		_ = pw.Close()
+		_ = pr.Close()
+		close(done)
+
+		s.hubMu.Lock()
+		if cur, ok := s.hubs[name]; ok && cur.cmd == cmd {
+			delete(s.hubs, name)
+		}
+		s.hubMu.Unlock()
+	}()
+
+	var hubURL string
+	timer := time.NewTimer(hubStartupTimeout)
+	defer timer.Stop()
+
+	select {
+	case hubURL = <-urlCh:
+	case <-done:
+		s.writeError(w, http.StatusInternalServerError, "agy hub exited before publishing local URL")
+		return
+	case <-timer.C:
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		s.writeError(w, http.StatusGatewayTimeout, "timed out waiting for agy hub local URL")
+		return
+	case <-r.Context().Done():
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		s.writeError(w, http.StatusRequestTimeout, "request cancelled while starting agy hub")
+		return
+	}
+
+	proc := &hubProcess{
+		profile: name,
+		url:     hubURL,
+		port:    port,
+		pid:     cmd.Process.Pid,
+		cmd:     cmd,
+		done:    done,
+	}
+	s.hubMu.Lock()
+	s.hubs[name] = proc
+	s.hubMu.Unlock()
+
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"profile": name,
+		"url":     proc.url,
+		"port":    proc.port,
+		"pid":     proc.pid,
+	})
+}
+
+func (s *Server) stopAllHubs() {
+	s.hubMu.Lock()
+	procs := make([]*hubProcess, 0, len(s.hubs))
+	for k, p := range s.hubs {
+		procs = append(procs, p)
+		delete(s.hubs, k)
+	}
+	s.hubMu.Unlock()
+
+	for _, p := range procs {
+		if p != nil && p.cmd != nil && p.cmd.Process != nil {
+			_ = p.cmd.Process.Kill()
+		}
+	}
+}

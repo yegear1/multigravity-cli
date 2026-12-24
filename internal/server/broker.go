@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ye-dev/multigravity-cli/internal/agent"
 	"github.com/ye-dev/multigravity-cli/internal/alert"
 	"github.com/ye-dev/multigravity-cli/internal/profile"
 )
@@ -164,6 +165,14 @@ func (b *Broker) CheckAlerts() {
 	})
 }
 
+// RefreshAgentMetrics refreshes PID memory and CPU metrics for all running agent sessions.
+func (b *Broker) RefreshAgentMetrics() {
+	mgr := agent.GetDefaultManager()
+	for _, sess := range mgr.ListSessions(agent.SessionFilter{Status: agent.StatusRunning}) {
+		mgr.RefreshSessionMetrics(sess.ID)
+	}
+}
+
 func (b *Broker) runLoop(pollInterval time.Duration) {
 	ticker := time.NewTicker(pollInterval)
 	pingTicker := time.NewTicker(15 * time.Second)
@@ -188,6 +197,7 @@ func (b *Broker) runLoop(pollInterval time.Duration) {
 			}
 			b.CheckProfilesChange()
 			b.CheckAlerts()
+			b.RefreshAgentMetrics()
 		}
 	}
 }

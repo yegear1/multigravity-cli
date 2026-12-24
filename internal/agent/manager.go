@@ -5,15 +5,22 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/ye-dev/multigravity-cli/internal/app"
+	"github.com/ye-dev/multigravity-cli/internal/config"
 )
 
 // Manager coordinates the creation, inspection, and termination of agent sessions.
 type Manager struct {
-	mu       sync.RWMutex
-	sessions map[string]*SessionInstance
+	mu            sync.RWMutex
+	sessions      map[string]*SessionInstance
+	onStateChange func(Session)
 }
 
 var (
@@ -53,23 +60,58 @@ func GenerateSessionID() string {
 	return fmt.Sprintf("pty-%d-%s", time.Now().Unix(), hex.EncodeToString(b))
 }
 
+// SetOnStateChange registers a callback invoked asynchronously whenever a session's
+// AttentionState, Status, or ConversationID changes.
+func (m *Manager) SetOnStateChange(fn func(Session)) {
+	m.mu.Lock()
+	m.onStateChange = fn
+	for _, inst := range m.sessions {
+		inst.setOnStateChange(fn)
+	}
+	m.mu.Unlock()
+}
+
 // StartSession launches a new agent process within an isolated pseudo-terminal environment.
 func (m *Manager) StartSession(opts CreateSessionOptions) (*SessionInstance, error) {
 	if opts.Command == "" {
 		return nil, errors.New("command is required to start agent session")
 	}
 
-	env, err := BuildAgentEnv(opts)
+	command := opts.Command
+	if command == "agy" && cmdBuilderHook == nil {
+		if agyPath, findErr := app.FindAgy(); findErr == nil && agyPath != "" {
+			command = agyPath
+		}
+	}
+
+	sessionID := GenerateSessionID()
+
+	envOpts := opts
+	envCopy := make(map[string]string, len(opts.Env)+1)
+	for k, v := range opts.Env {
+		envCopy[k] = v
+	}
+	envCopy["MG_SESSION_ID"] = sessionID
+	envOpts.Env = envCopy
+
+	env, err := BuildAgentEnv(envOpts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build agent environment: %w", err)
 	}
 
 	agentType := opts.AgentType
 	if agentType == "" {
-		agentType = DetectAgentType(opts.Command)
+		agentType = DetectAgentType(command)
 	}
 
-	command := opts.Command
+	cmdBase := strings.ToLower(strings.TrimSuffix(filepath.Base(command), filepath.Ext(command)))
+	if opts.InstallHook && opts.Profile != "" && (agentType == "agy" || cmdBase == "agy") {
+		profileDir := config.GetProfileDir(opts.Profile)
+		if info, statErr := os.Stat(profileDir); statErr == nil && info.IsDir() {
+			_, _ = EnsureAgyPreInvocationHook(profileDir)
+		}
+	}
+
 	args := opts.Args
 
 	if (opts.Sandbox || opts.ReadOnly) && !SupportsNativeSandbox(agentType) {
@@ -120,33 +162,37 @@ func (m *Manager) StartSession(opts CreateSessionOptions) (*SessionInstance, err
 	}
 
 	now := time.Now()
-	sessionID := GenerateSessionID()
 
 	info := Session{
-		ID:         sessionID,
-		Profile:    opts.Profile,
-		AgentType:  agentType,
-		Command:    command,
-		Args:       args,
-		Cwd:        opts.Cwd,
-		WorktreeID: opts.WorktreeID,
-		RepoPath:   opts.RepoPath,
-		Sandbox:    opts.Sandbox,
-		Role:       opts.Role,
-		Status:     StatusRunning,
-		ExitCode:   -1,
-		PID:        pid,
-		CreatedAt:  now,
-		StartedAt:  now,
-		Rows:       rows,
-		Cols:       cols,
-		GatewayURL: opts.GatewayURL,
-		TraceID:    opts.TraceID,
+		ID:             sessionID,
+		Profile:        opts.Profile,
+		AgentType:      agentType,
+		Command:        command,
+		Args:           args,
+		Cwd:            opts.Cwd,
+		WorktreeID:     opts.WorktreeID,
+		RepoPath:       opts.RepoPath,
+		Sandbox:        opts.Sandbox,
+		Role:           opts.Role,
+		Status:         StatusRunning,
+		ExitCode:       -1,
+		PID:            pid,
+		CreatedAt:      now,
+		StartedAt:      now,
+		LastActivityAt: &now,
+		Rows:           rows,
+		Cols:           cols,
+		GatewayURL:     opts.GatewayURL,
+		TraceID:        opts.TraceID,
+		AttentionState: AttentionIdle,
+		Label:          opts.Label,
+		DeckID:         opts.DeckID,
+		GroupID:        opts.GroupID,
 	}
 
-	instance := newSessionInstance(info, cmd, ptyDev)
-
 	m.mu.Lock()
+	cb := m.onStateChange
+	instance := newSessionInstance(info, cmd, ptyDev, cb)
 	m.sessions[sessionID] = instance
 	m.mu.Unlock()
 
@@ -243,6 +289,35 @@ func (m *Manager) SubscribeSession(id string) (<-chan OutputChunk, func(), error
 	}
 	ch, unsub := inst.Subscribe()
 	return ch, unsub, nil
+}
+
+// MarkSessionSeen clears UnseenDone for a session; if its state is done, it transitions to idle.
+func (m *Manager) MarkSessionSeen(id string) error {
+	inst, err := m.GetSession(id)
+	if err != nil {
+		return err
+	}
+	inst.MarkSeen()
+	return nil
+}
+
+// ReportSessionConversation records the conversation ID and transcript path reported by hooks.
+func (m *Manager) ReportSessionConversation(id, conversationID, transcriptPath string) error {
+	inst, err := m.GetSession(id)
+	if err != nil {
+		return err
+	}
+	inst.ReportConversation(conversationID, transcriptPath)
+	return nil
+}
+
+// RefreshSessionMetrics updates process memory and CPU metrics for a session.
+func (m *Manager) RefreshSessionMetrics(id string) {
+	inst, err := m.GetSession(id)
+	if err != nil {
+		return
+	}
+	inst.RefreshMetrics()
 }
 
 // PruneSessions removes terminated sessions that ended longer than maxAge ago.

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ye-dev/multigravity-cli/internal/agent"
 	"github.com/ye-dev/multigravity-cli/internal/catalog"
 	"github.com/ye-dev/multigravity-cli/internal/doctor"
 	"github.com/ye-dev/multigravity-cli/internal/idelog"
@@ -76,9 +77,16 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		profiles = []profile.ProfileInfo{}
 	}
 
+	sessions := agent.GetDefaultManager().ListSessions(agent.SessionFilter{})
+	if sessions == nil {
+		sessions = []agent.Session{}
+	}
+
 	initData := map[string]any{
 		"profiles":  profiles,
 		"version":   s.cfg.Version,
+		"quota":     s.quotaPoller.Snapshot(),
+		"sessions":  sessions,
 		"timestamp": time.Now().UTC().Format(time.RFC3339),
 	}
 	initBytes, err := json.Marshal(initData)

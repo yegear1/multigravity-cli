@@ -439,17 +439,51 @@ func (s *Server) handleGetConversations(w http.ResponseWriter, r *http.Request) 
 	s.writeJSON(w, http.StatusOK, convs)
 }
 
+// QuotaFleetResponse enriches active server discovery with cached FleetQuotaSnapshot fields.
+type QuotaFleetResponse struct {
+	Servers         []quota.ActiveServer     `json:"servers"`
+	Profiles        []quota.ProfileQuotaItem `json:"profiles"`
+	UpdatedAt       time.Time                `json:"updated_at"`
+	AverageFraction float64                  `json:"average_fraction"`
+	HealthyCount    int                      `json:"healthy_count"`
+	ExhaustedCount  int                      `json:"exhausted_count"`
+}
+
 func (s *Server) handleQuota(w http.ResponseWriter, r *http.Request) {
-	servers, err := quota.FindActiveServers("")
-	if err != nil {
-		s.writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	refresh := queryBool(r, "refresh")
+	var snap quota.FleetQuotaSnapshot
+	if s.quotaPoller != nil {
+		if refresh {
+			snap = s.quotaPoller.ForceRefresh(r.Context())
+		} else {
+			snap = s.quotaPoller.Snapshot()
+		}
 	}
-	if servers == nil {
-		servers = []quota.ActiveServer{}
+	if snap.Profiles == nil {
+		snap.Profiles = []quota.ProfileQuotaItem{}
 	}
-	quota.RecordLiveSnapshots(servers)
-	s.writeJSON(w, http.StatusOK, servers)
+
+	servers := []quota.ActiveServer{}
+	if refresh || snap.UpdatedAt.IsZero() || len(snap.Profiles) == 0 {
+		found, err := quota.FindActiveServers("")
+		if err != nil {
+			s.writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if found != nil {
+			servers = found
+		}
+		quota.RecordLiveSnapshots(servers)
+	}
+
+	s.writeJSON(w, http.StatusOK, QuotaFleetResponse{
+		Servers:         servers,
+		Profiles:        snap.Profiles,
+		UpdatedAt:       snap.UpdatedAt,
+		AverageFraction: snap.AverageFraction,
+		HealthyCount:    snap.HealthyCount,
+		ExhaustedCount:  snap.ExhaustedCount,
+	})
 }
 
 func (s *Server) handleQuotaProfile(w http.ResponseWriter, r *http.Request) {

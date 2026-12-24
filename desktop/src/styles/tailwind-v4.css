@@ -1,0 +1,135 @@
+/* Tactile Design System — Tailwind CSS v4 @theme & @utility mapping
+   Import after tokens.css and palettes.css so utilities resolve dynamically across all 18 palettes & accents. */
+@theme inline {
+  /* Surfaces & Ink */
+  --color-canvas: var(--canvas);
+  --color-sidebar: var(--sidebar);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-hover: var(--hover);
+  --color-selected: var(--selected);
+
+  /* Actions & Semantic States */
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-button-bg: var(--button-bg);
+  --color-button-ink: var(--button-ink);
+  --color-button-hover: var(--button-hover);
+  --color-danger: var(--danger);
+  --color-danger-ink: var(--danger-ink);
+  --color-danger-soft: var(--danger-soft);
+  --color-success: var(--success);
+  --color-success-ink: var(--success-ink);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-ink: var(--warning-ink);
+  --color-warning-soft: var(--warning-soft);
+  --color-info: var(--info);
+  --color-info-ink: var(--info-ink);
+  --color-info-soft: var(--info-soft);
+  --color-focus: var(--focus);
+  --color-focus-halo: var(--focus-halo);
+  --color-backdrop: var(--backdrop);
+  --color-selection-bg: var(--selection-bg);
+  --color-selection-ink: var(--selection-ink);
+
+  /* Categorical Accents */
+  --color-tag-green: var(--tag-green);
+  --color-tag-blue: var(--tag-blue);
+  --color-tag-orange: var(--tag-orange);
+  --color-tag-pink: var(--tag-pink);
+  --color-tag-yellow: var(--tag-yellow);
+  --color-tag-sage: var(--tag-sage);
+  --color-tag-teal: var(--tag-teal);
+  --color-tag-violet: var(--tag-violet);
+  --color-tag-red: var(--tag-red);
+  --color-tag-slate: var(--tag-slate);
+
+  /* Typography */
+  --font-sans: var(--font-family);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
+
+  --text-micro: var(--font-micro);
+  --text-small: var(--font-small);
+  --text-caption: var(--font-caption);
+  --text-ui: var(--font-ui);
+  --text-body: var(--font-body);
+  --text-lead: var(--font-lead);
+  --text-heading: var(--font-heading);
+  --text-headline: var(--font-headline);
+  --text-title: var(--font-title);
+  --text-stat: var(--font-stat);
+
+  /* Nested Radii */
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-button: var(--radius-button);
+  --radius-control: var(--radius-control);
+  --radius-card: var(--radius-card);
+  --radius-panel: var(--radius-panel);
+  --radius-large: var(--radius-large);
+  --radius-popover: var(--popover-radius);
+  --radius-option: var(--option-radius);
+
+  /* Elevation & Rings */
+  --shadow-card: var(--card-shadow);
+  --shadow-float: var(--shadow);
+  --shadow-lift: var(--shadow-lift);
+  --shadow-seg: var(--seg-shadow);
+
+  /* Motion Easings (Tailwind v4 --ease-* namespace) */
+  --ease-out: var(--ease-out);
+  --ease-in-out: var(--ease-in-out);
+  --ease-drawer: var(--ease-drawer);
+  --ease-out-strong: var(--ease-out-strong);
+  --ease-spring: var(--ease-spring);
+}
+
+/* Custom variants for Tactile accessibility & mode attributes */
+@custom-variant solid (&:where([data-solid] *));
+@custom-variant high-contrast (&:where([data-contrast="high"] *));
+@custom-variant colorblind (&:where([data-palette="colorblind"] *));
+@custom-variant compact (&:where([data-density="compact"] *));
+
+/* Transition duration utilities bound to Tactile motion scale */
+@utility duration-quick { transition-duration: var(--duration-quick); }
+@utility duration-fast { transition-duration: var(--duration-fast); }
+@utility duration-base { transition-duration: var(--duration-base); }
+@utility duration-slow { transition-duration: var(--duration-slow); }
+
+/* Z-index layer utilities bound to Tactile stack */
+@utility z-sticky { z-index: var(--z-sticky); }
+@utility z-backdrop { z-index: var(--z-backdrop); }
+@utility z-drawer { z-index: var(--z-drawer); }
+@utility z-menu { z-index: var(--z-menu); }
+@utility z-toast { z-index: var(--z-toast); }
+
+/* Tactile press utility */
+@utility tactile-press {
+  transition: scale var(--duration-quick) var(--ease-out);
+  &:active:not(:disabled) { scale: 0.97; }
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+    &:active:not(:disabled) { scale: none; }
+  }
+}
+
+/* Frosted floating material with automatic [data-solid] opaque fallback */
+@utility frosted-bar {
+  background: color-mix(in oklch, var(--canvas) 80%, transparent);
+  -webkit-backdrop-filter: var(--material-filter);
+  backdrop-filter: var(--material-filter);
+  &:where([data-solid] *) {
+    background: var(--canvas);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

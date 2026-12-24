@@ -1,0 +1,53 @@
+/* Tactile Design System — shadcn/ui & shadcn-svelte Bridge (Tailwind CSS v4)
+   Import after tokens.css, palettes.css, and tailwind-v4.css.
+   Maps shadcn semantic tokens directly to Tactile OKLCH roles WITHOUT colliding with
+   Tactile's --muted (text) or --accent (primary brand) custom properties. */
+@theme inline {
+  --color-background: var(--canvas);
+  --color-foreground: var(--ink);
+
+  --color-card: var(--surface);
+  --color-card-foreground: var(--ink);
+
+  --color-popover: var(--surface-raised);
+  --color-popover-foreground: var(--ink);
+
+  --color-primary: var(--button-bg);
+  --color-primary-foreground: var(--button-ink);
+
+  --color-secondary: var(--surface);
+  --color-secondary-foreground: var(--ink);
+
+  /* shadcn uses muted/accent as subtle surface fills, while Tactile uses --muted for secondary text */
+  --color-muted: var(--hover);
+  --color-muted-foreground: var(--muted);
+
+  --color-accent: var(--selected);
+  --color-accent-foreground: var(--ink);
+
+  --color-destructive: var(--danger);
+  --color-destructive-foreground: var(--danger-ink);
+
+  --color-border: var(--line);
+  --color-input: var(--line-strong);
+  --color-ring: var(--focus);
+
+  /* Sidebar primitives (shadcn Sidebar component) */
+  --color-sidebar-background: var(--sidebar);
+  --color-sidebar-foreground: var(--ink);
+  --color-sidebar-primary: var(--button-bg);
+  --color-sidebar-primary-foreground: var(--button-ink);
+  --color-sidebar-accent: var(--selected);
+  --color-sidebar-accent-foreground: var(--ink);
+  --color-sidebar-border: var(--line);
+  --color-sidebar-ring: var(--focus);
+
+  /* Chart roles mapped to calibrated categorical accents */
+  --color-chart-1: var(--tag-blue);
+  --color-chart-2: var(--tag-green);
+  --color-chart-3: var(--tag-orange);
+  --color-chart-4: var(--tag-violet);
+  --color-chart-5: var(--tag-pink);
+
+  --radius: var(--radius-button);
+}

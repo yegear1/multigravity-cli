@@ -1,0 +1,7 @@
+node_modules
+build
+.svelte-kit
+src-tauri/target
+src/styles
+static/theme-boot.js
+pnpm-lock.yaml

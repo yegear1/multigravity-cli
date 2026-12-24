@@ -8,37 +8,64 @@ import (
 	"time"
 )
 
-const maxBufferSize = 512 * 1024 // 512 KB sliding window
+const (
+	maxBufferSize     = 512 * 1024 // 512 KB sliding window
+	stateScanTailSize = 4096
+)
 
 // SessionInstance manages the execution, I/O multiplexing, and lifecycle of a running agent process.
 type SessionInstance struct {
-	mu          sync.RWMutex
-	info        Session
-	cmd         *exec.Cmd
-	ptyDev      ptyDevice
-	outputBuf   []byte
-	totalBytes  int64
-	subscribers map[chan OutputChunk]struct{}
-	exitChan    chan struct{}
-	readDone    chan struct{}
-	closed      bool
+	mu            sync.RWMutex
+	info          Session
+	cmd           *exec.Cmd
+	ptyDev        ptyDevice
+	outputBuf     []byte
+	totalBytes    int64
+	subscribers   map[chan OutputChunk]struct{}
+	exitChan      chan struct{}
+	readDone      chan struct{}
+	closed        bool
+	classifier    *StateClassifier
+	onStateChange func(Session)
 }
 
-func newSessionInstance(info Session, cmd *exec.Cmd, dev ptyDevice) *SessionInstance {
+func newSessionInstance(info Session, cmd *exec.Cmd, dev ptyDevice, onStateChange func(Session)) *SessionInstance {
+	if info.AttentionState == "" {
+		info.AttentionState = AttentionIdle
+	}
 	inst := &SessionInstance{
-		info:        info,
-		cmd:         cmd,
-		ptyDev:      dev,
-		outputBuf:   make([]byte, 0, 8192),
-		subscribers: make(map[chan OutputChunk]struct{}),
-		exitChan:    make(chan struct{}),
-		readDone:    make(chan struct{}),
+		info:          info,
+		cmd:           cmd,
+		ptyDev:        dev,
+		outputBuf:     make([]byte, 0, 8192),
+		subscribers:   make(map[chan OutputChunk]struct{}),
+		exitChan:      make(chan struct{}),
+		readDone:      make(chan struct{}),
+		classifier:    NewStateClassifier(nil),
+		onStateChange: onStateChange,
 	}
 
 	go inst.readLoop()
 	go inst.waitLoop()
 
 	return inst
+}
+
+func (s *SessionInstance) setOnStateChange(fn func(Session)) {
+	s.mu.Lock()
+	s.onStateChange = fn
+	s.mu.Unlock()
+}
+
+func (s *SessionInstance) notifyIfChanged(cb func(Session), prev, next Session) {
+	if cb == nil {
+		return
+	}
+	if prev.AttentionState != next.AttentionState ||
+		prev.Status != next.Status ||
+		prev.ConversationID != next.ConversationID {
+		go cb(next)
+	}
 }
 
 func (s *SessionInstance) readLoop() {
@@ -67,6 +94,7 @@ func (s *SessionInstance) waitLoop() {
 	}
 
 	s.mu.Lock()
+	prev := s.info
 	now := time.Now()
 	s.info.EndedAt = &now
 
@@ -91,6 +119,12 @@ func (s *SessionInstance) waitLoop() {
 		}
 	}
 
+	if s.classifier != nil {
+		s.classifier.MarkExited()
+	}
+	s.info.AttentionState = AttentionExited
+	s.info.AttentionReason = "process exited"
+
 	if s.ptyDev != nil {
 		_ = s.ptyDev.Close()
 	}
@@ -102,14 +136,18 @@ func (s *SessionInstance) waitLoop() {
 		close(ch)
 	}
 	s.subscribers = make(map[chan OutputChunk]struct{})
+	next := s.info
+	cb := s.onStateChange
 	s.mu.Unlock()
+
+	s.notifyIfChanged(cb, prev, next)
 }
 
 func (s *SessionInstance) broadcast(data []byte) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	if s.closed {
+		s.mu.Unlock()
 		return
 	}
 
@@ -122,12 +160,34 @@ func (s *SessionInstance) broadcast(data []byte) {
 
 	offset := s.totalBytes
 	s.totalBytes += int64(len(data))
+	now := time.Now()
+	s.info.LastActivityAt = &now
+
+	prev := s.info
+	if s.classifier != nil {
+		tailStart := 0
+		if len(s.outputBuf) > stateScanTailSize {
+			tailStart = len(s.outputBuf) - stateScanTailSize
+		}
+		tr := s.classifier.Classify(s.outputBuf[tailStart:])
+		if tr.Changed {
+			s.info.AttentionState = tr.State
+			s.info.AttentionReason = tr.Reason
+			if tr.State == AttentionDone {
+				s.info.UnseenDone = true
+			} else if tr.State == AttentionWorking {
+				s.info.UnseenDone = false
+			}
+		}
+	}
+	next := s.info
+	cb := s.onStateChange
 
 	chunk := OutputChunk{
 		SessionID: s.info.ID,
 		Data:      string(data),
 		Offset:    offset,
-		Timestamp: time.Now(),
+		Timestamp: now,
 	}
 
 	for ch := range s.subscribers {
@@ -137,6 +197,69 @@ func (s *SessionInstance) broadcast(data []byte) {
 			// Non-blocking drop if consumer is too slow
 		}
 	}
+	s.mu.Unlock()
+
+	s.notifyIfChanged(cb, prev, next)
+}
+
+// MarkSeen clears the unseen completion flag and transitions done -> idle.
+func (s *SessionInstance) MarkSeen() Session {
+	s.mu.Lock()
+	prev := s.info
+	s.info.UnseenDone = false
+	if s.classifier != nil {
+		s.classifier.MarkSeen()
+		if s.info.AttentionState == AttentionDone {
+			s.info.AttentionState = s.classifier.State()
+			s.info.AttentionReason = s.classifier.Reason()
+		}
+	} else if s.info.AttentionState == AttentionDone {
+		s.info.AttentionState = AttentionIdle
+		s.info.AttentionReason = "seen"
+	}
+	next := s.info
+	cb := s.onStateChange
+	s.mu.Unlock()
+
+	s.notifyIfChanged(cb, prev, next)
+	return next
+}
+
+// ReportConversation updates the session's conversation ID and transcript path.
+func (s *SessionInstance) ReportConversation(conversationID, transcriptPath string) Session {
+	s.mu.Lock()
+	prev := s.info
+	if conversationID != "" {
+		s.info.ConversationID = conversationID
+	}
+	if transcriptPath != "" {
+		s.info.TranscriptPath = transcriptPath
+	}
+	next := s.info
+	cb := s.onStateChange
+	s.mu.Unlock()
+
+	s.notifyIfChanged(cb, prev, next)
+	return next
+}
+
+// RefreshMetrics updates memory and CPU metrics for a running session process.
+func (s *SessionInstance) RefreshMetrics() {
+	s.mu.RLock()
+	pid := s.info.PID
+	status := s.info.Status
+	s.mu.RUnlock()
+
+	if status != StatusRunning || pid <= 0 {
+		return
+	}
+
+	mem, cpu := ReadProcessMetrics(pid)
+
+	s.mu.Lock()
+	s.info.MemoryBytes = mem
+	s.info.CPUPercent = cpu
+	s.mu.Unlock()
 }
 
 // GetInfo returns a snapshot copy of the session metadata.

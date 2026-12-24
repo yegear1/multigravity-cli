@@ -11,6 +11,22 @@ import (
 	"github.com/ye-dev/multigravity-cli/internal/profile"
 )
 
+// leakedParentEnvVars lists parent multiplexer and agent session variables that
+// must not leak into spawned child agent sessions.
+var leakedParentEnvVars = []string{
+	"ELECTRON_RUN_AS_NODE",
+	"CLAUDECODE",
+	"CLAUDE_CODE_CHILD_SESSION",
+	"CLAUDE_CODE_SESSION_ID",
+	"CLAUDE_CODE_MESSAGING_TOKEN",
+	"CODEX_THREAD_ID",
+	"TMUX",
+	"TMUX_PANE",
+	"STY",
+	"ZELLIJ",
+	"ZELLIJ_SESSION_NAME",
+}
+
 // DetectAgentType infers the agent type from the command name if not explicitly set.
 func DetectAgentType(command string) string {
 	base := strings.ToLower(filepath.Base(command))
@@ -58,13 +74,24 @@ func BuildAgentEnv(opts CreateSessionOptions) ([]string, error) {
 		profileDir = realHome
 	}
 
-	// Copy base environment
+	// Copy base environment and strip leaked parent multiplexer/agent variables.
 	envMap := make(map[string]string)
 	for _, env := range os.Environ() {
 		parts := strings.SplitN(env, "=", 2)
 		if len(parts) == 2 {
 			envMap[parts[0]] = parts[1]
 		}
+	}
+	for _, key := range leakedParentEnvVars {
+		delete(envMap, key)
+	}
+
+	// Ensure rich terminal color capabilities when absent.
+	if envMap["TERM"] == "" {
+		envMap["TERM"] = "xterm-256color"
+	}
+	if envMap["COLORTERM"] == "" {
+		envMap["COLORTERM"] = "truecolor"
 	}
 
 	// 1. Identity & Filesystem Isolation
@@ -141,6 +168,15 @@ func BuildAgentEnv(opts CreateSessionOptions) ([]string, error) {
 	// 3. Multigravity specific metadata
 	envMap["MULTIGRAVITY_PROFILE"] = opts.Profile
 	envMap["MULTIGRAVITY_AGENT_TYPE"] = agentType
+	if opts.Profile != "" {
+		envMap["MG_PROFILE"] = opts.Profile
+	}
+	if opts.DaemonURL != "" {
+		envMap["MG_DAEMON_URL"] = strings.TrimRight(opts.DaemonURL, "/")
+	}
+	if opts.APIToken != "" {
+		envMap["MG_API_TOKEN"] = opts.APIToken
+	}
 	if opts.WorktreeID != "" {
 		envMap["MULTIGRAVITY_WORKTREE"] = opts.WorktreeID
 	}

@@ -226,17 +226,37 @@ func (s *Server) handleListAgentSessions(w http.ResponseWriter, r *http.Request)
 	s.writeJSON(w, http.StatusOK, sessions)
 }
 
+type createAgentSessionRequest struct {
+	agent.CreateSessionOptions
+	InstallHook *bool `json:"install_hook,omitempty"`
+}
+
 func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request) {
-	opts, ok := bindJSON[agent.CreateSessionOptions](s, w, r)
+	req, ok := bindJSON[createAgentSessionRequest](s, w, r)
 	if !ok {
 		return
 	}
 
+	opts := req.CreateSessionOptions
+	if opts.Command == "" {
+		opts.Command = "agy"
+	}
 	if opts.GatewayURL == "" {
 		opts.GatewayURL = fmt.Sprintf("http://%s/v1", r.Host)
 	}
+	if opts.DaemonURL == "" {
+		opts.DaemonURL = "http://" + s.Addr()
+	}
+	if opts.APIToken == "" {
+		opts.APIToken = s.cfg.AuthToken
+	}
+	if req.InstallHook != nil {
+		opts.InstallHook = *req.InstallHook
+	} else if opts.Command == "agy" {
+		opts.InstallHook = true
+	}
 
-	inst, err := agent.GetDefaultManager().StartSession(*opts)
+	inst, err := agent.GetDefaultManager().StartSession(opts)
 	if err != nil {
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return

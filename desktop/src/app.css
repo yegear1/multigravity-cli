@@ -1,0 +1,181 @@
+@import 'tailwindcss';
+@import './styles/tokens.css';
+@import './styles/palettes.css';
+@import './styles/controls.css' layer(base);
+@import './styles/tailwind-v4.css';
+@import './styles/shadcn-bridge.css';
+
+:root {
+	--status-blocked: var(--danger);
+	--status-blocked-soft: var(--danger-soft);
+	--status-quota: var(--warning);
+	--status-quota-soft: var(--warning-soft);
+	--status-working: var(--info);
+	--status-working-soft: var(--info-soft);
+	--status-done: var(--success);
+	--status-done-soft: var(--success-soft);
+	--status-idle: var(--subtle);
+	--status-idle-soft: var(--hover);
+	--titlebar-h: 40px;
+	--statusbar-h: 32px;
+}
+
+@theme inline {
+	--color-status-blocked: var(--status-blocked);
+	--color-status-blocked-soft: var(--status-blocked-soft);
+	--color-status-quota: var(--status-quota);
+	--color-status-quota-soft: var(--status-quota-soft);
+	--color-status-working: var(--status-working);
+	--color-status-working-soft: var(--status-working-soft);
+	--color-status-done: var(--status-done);
+	--color-status-done-soft: var(--status-done-soft);
+	--color-status-idle: var(--status-idle);
+	--color-status-idle-soft: var(--status-idle-soft);
+}
+
+html,
+body {
+	height: 100dvh;
+	margin: 0;
+	overflow: hidden;
+	background: var(--canvas);
+	color: var(--ink);
+	font-family: var(--font-family);
+}
+
+.deck-shell {
+	display: flex;
+	flex-direction: column;
+	height: 100dvh;
+	width: 100%;
+	overflow: hidden;
+	background: var(--canvas);
+	color: var(--ink);
+}
+
+.window-titlebar {
+	height: var(--titlebar-h);
+	min-height: var(--titlebar-h);
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	background: var(--sidebar);
+	border-bottom: 1px solid var(--line);
+	user-select: none;
+	-webkit-app-region: drag;
+}
+
+.window-titlebar-nodrag,
+.window-control {
+	-webkit-app-region: no-drag;
+}
+
+.window-control {
+	display: grid;
+	place-items: center;
+	width: 36px;
+	height: var(--titlebar-h);
+	color: var(--muted);
+	background: transparent;
+	border: 0;
+	cursor: pointer;
+	transition:
+		background-color var(--duration-quick) var(--ease-out),
+		color var(--duration-quick) var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.window-control:hover {
+		background: var(--hover);
+		color: var(--ink);
+	}
+
+	.window-control-close:hover {
+		background: var(--danger);
+		color: var(--danger-ink);
+	}
+}
+
+.mg-dialog-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: var(--z-backdrop);
+	background: var(--backdrop);
+	-webkit-backdrop-filter: blur(4px);
+	backdrop-filter: blur(4px);
+}
+
+:root[data-solid] .mg-dialog-overlay {
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+
+.mg-dialog-content {
+	position: fixed;
+	top: 50%;
+	left: 50%;
+	transform: translate(-50%, -50%);
+	z-index: var(--z-drawer);
+	width: min(560px, calc(100vw - 32px));
+	max-height: calc(100dvh - 48px);
+	overflow: auto;
+	background: var(--surface-raised);
+	color: var(--ink);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--radius-panel);
+	box-shadow: var(--shadow-lift);
+	transition:
+		opacity var(--duration-fast) var(--ease-out),
+		scale var(--duration-fast) var(--ease-out);
+}
+
+@starting-style {
+	.mg-dialog-content[data-state='open'] {
+		opacity: 0;
+		scale: 0.95;
+	}
+}
+
+.mg-popover-content {
+	z-index: var(--z-menu);
+	background: var(--surface-raised);
+	color: var(--ink);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--popover-radius);
+	box-shadow: var(--shadow-lift);
+	transform-origin: var(--bits-popover-content-transform-origin, top right);
+	transition:
+		opacity var(--duration-fast) var(--ease-out),
+		scale var(--duration-fast) var(--ease-out);
+}
+
+@starting-style {
+	.mg-popover-content[data-state='open'] {
+		opacity: 0;
+		scale: 0.95;
+	}
+}
+
+.mg-progress-fill {
+	transform-origin: left center;
+	transition: transform var(--duration-base) var(--ease-out);
+}
+
+.xterm {
+	height: 100%;
+	padding: 8px;
+}
+
+.xterm-viewport {
+	scrollbar-width: thin;
+	scrollbar-color: var(--line-strong) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.window-control,
+	.mg-dialog-content,
+	.mg-popover-content,
+	.mg-progress-fill {
+		transition: none;
+	}
+}
