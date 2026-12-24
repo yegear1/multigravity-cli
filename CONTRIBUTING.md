@@ -37,6 +37,29 @@ go build -o bin/multigravity ./cmd/multigravity
 make build
 ```
 
+### Desktop App Dev Workflow (Default)
+
+When developing or testing `desktop/` (SvelteKit + Tauri), **use the dev workflow by default** unless a production build/bundle is explicitly requested:
+
+```bash
+cd desktop
+
+# Default: incremental sidecar check (--if-stale) + Tauri dev window with HMR
+pnpm tauri dev
+
+# Skip sidecar check/rebuild entirely when only UI changed
+pnpm tauri:dev:fast
+
+# Browser-only UI iteration (no Tauri window, no Rust/Go builds)
+pnpm dev
+
+# Watch mode for frontend unit tests
+pnpm test:watch
+```
+
+- `desktop/scripts/prepare-sidecar.mjs --if-stale` skips rebuilding the Go sidecar when `go.mod`, `go.sum`, `cmd/`, and `internal/` (excluding `*_test.go`) are older than the existing binary in `desktop/src-tauri/binaries/`. You can also force-skip with `SKIP_SIDECAR_BUILD=1`.
+- Production builds (`pnpm tauri build`) continue to run `pnpm prepare:sidecar && pnpm build` without `--if-stale`, guaranteeing a fresh sidecar binary.
+
 ---
 
 ## 🧪 Verification & Testing

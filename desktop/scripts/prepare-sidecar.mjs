@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -51,10 +51,48 @@ function findGoBinary() {
 	}
 }
 
+function latestMtimeMs(targetPath) {
+	if (!existsSync(targetPath)) return 0;
+	const st = statSync(targetPath);
+	if (!st.isDirectory()) return st.mtimeMs;
+	let latest = 0;
+	for (const entry of readdirSync(targetPath, { withFileTypes: true })) {
+		if (entry.name.endsWith('_test.go')) continue;
+		const full = join(targetPath, entry.name);
+		const mtime = entry.isDirectory() ? latestMtimeMs(full) : statSync(full).mtimeMs;
+		if (mtime > latest) latest = mtime;
+	}
+	return latest;
+}
+
+function isSidecarFresh(outPath) {
+	if (!existsSync(outPath)) return false;
+	const binMtime = statSync(outPath).mtimeMs;
+	const inputs = [
+		join(repoRoot, 'go.mod'),
+		join(repoRoot, 'go.sum'),
+		join(repoRoot, 'cmd'),
+		join(repoRoot, 'internal')
+	];
+	for (const input of inputs) {
+		if (latestMtimeMs(input) > binMtime) return false;
+	}
+	return true;
+}
+
+const args = new Set(process.argv.slice(2));
+const ifStale = args.has('--if-stale');
+const skipEnv = process.env.SKIP_SIDECAR_BUILD === '1';
+
 const triple = detectTargetTriple();
 const { goos, goarch, ext } = mapGoTarget(triple);
 mkdirSync(binariesDir, { recursive: true });
 const outFile = join(binariesDir, `multigravity-${triple}${ext}`);
+
+if ((skipEnv && existsSync(outFile)) || (ifStale && isSidecarFresh(outFile))) {
+	console.log(`Sidecar is up to date (skipping Go build) -> ${outFile}`);
+	process.exit(0);
+}
 
 const goBin = findGoBinary();
 if (goBin) {
