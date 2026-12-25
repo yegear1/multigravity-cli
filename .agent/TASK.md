@@ -7,7 +7,7 @@
 
 ## Active Task
 
-### [02.2] Next Milestone Planning & Triage
+### [02.3] Next Milestone Planning & Triage
 - Status: READY FOR PLANNING
 - Priority: P2
 - Description: Triage next roadmap milestone or features for multigravity-cli.
@@ -18,6 +18,7 @@
 
 | Task | Title | Commit(s) | Date |
 |---|---|---|---|
+| [02.2] | Add Cross-Platform `multigravity-e2e` Skill with Blind Vault & Dev-Logs Ring-Buffer Integration | — | 2026-12-25 |
 | [02.1] | Add Sanitized Error Ring-Buffer, HTTP/MCP Dev Logs, Desktop Error Bridge & Capped Daemon Log | ba6b76d | 2026-12-24 |
 | [01.2] | Remove macOS-Specific Build, CI, Docs & Runtime Support | d606ad0 | 2026-12-24 |
 | [90.3] | Modularize Dispatch Workspace & Filesystem Isolation | a8e8dd2 | 2026-11-04 |
