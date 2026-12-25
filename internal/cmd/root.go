@@ -135,7 +135,7 @@ func init() {
 
 	mcpCmd.ValidArgsFunction = func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		if len(args) == 0 {
-			return []string{"status", "share", "isolate"}, cobra.ShellCompDirectiveNoFileComp
+			return []string{"status", "share", "isolate", "enable", "disable"}, cobra.ShellCompDirectiveNoFileComp
 		}
 		if len(args) == 1 {
 			profiles, _ := profile.ListProfiles()
@@ -146,7 +146,7 @@ func init() {
 
 	skillsCmd.ValidArgsFunction = func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		if len(args) == 0 {
-			return []string{"status", "share", "isolate"}, cobra.ShellCompDirectiveNoFileComp
+			return []string{"status", "share", "isolate", "enable", "disable"}, cobra.ShellCompDirectiveNoFileComp
 		}
 		if len(args) == 1 {
 			profiles, _ := profile.ListProfiles()

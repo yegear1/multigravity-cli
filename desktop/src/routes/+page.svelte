@@ -7,6 +7,7 @@
 	import StageViewport from '$lib/components/StageViewport.svelte';
 	import StatusBar from '$lib/components/StatusBar.svelte';
 	import TitleBar from '$lib/components/TitleBar.svelte';
+	import ToolbeltPanel from '$lib/components/ToolbeltPanel.svelte';
 	import FailoverDialog from '$lib/components/dialogs/FailoverDialog.svelte';
 	import GoToPicker from '$lib/components/dialogs/GoToPicker.svelte';
 	import NewProfileDialog from '$lib/components/dialogs/NewProfileDialog.svelte';
@@ -82,6 +83,10 @@
 
 		{#if !isPopout && fleet.logsOpen}
 			<DevLogsPanel />
+		{/if}
+
+		{#if !isPopout && fleet.toolbeltOpen}
+			<ToolbeltPanel />
 		{/if}
 
 		{#if !isPopout && fleet.inspectorOpen}

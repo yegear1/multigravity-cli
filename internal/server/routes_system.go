@@ -9,6 +9,7 @@ import (
 
 	"github.com/ye-dev/multigravity-cli/internal/agent"
 	"github.com/ye-dev/multigravity-cli/internal/catalog"
+	"github.com/ye-dev/multigravity-cli/internal/config"
 	"github.com/ye-dev/multigravity-cli/internal/doctor"
 	"github.com/ye-dev/multigravity-cli/internal/idelog"
 	"github.com/ye-dev/multigravity-cli/internal/profile"
@@ -58,6 +59,212 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, http.StatusOK, rep)
+}
+
+// ProfileToolbeltResponse combines a profile's sharing modes, per-item disabled
+// overrides, and sanitized catalog inventory/health checks.
+type ProfileToolbeltResponse struct {
+	Profile         string           `json:"profile"`
+	MCPMode         string           `json:"mcp_mode"`
+	SkillsMode      string           `json:"skills_mode"`
+	DisabledMCP     []string         `json:"disabled_mcp"`
+	DisabledSkills  []string         `json:"disabled_skills"`
+	DisabledPlugins []string         `json:"disabled_plugins"`
+	Servers         []catalog.Server `json:"servers"`
+	Skills          []catalog.Skill  `json:"skills"`
+	Plugins         []catalog.Plugin `json:"plugins"`
+	Checks          []catalog.Check  `json:"checks"`
+	Errors          int              `json:"errors"`
+	Warnings        int              `json:"warnings"`
+	Healthy         bool             `json:"healthy"`
+}
+
+// SetToolbeltItemRequest defines the JSON payload for toggling one MCP server, skill, or plugin.
+type SetToolbeltItemRequest struct {
+	Name     string `json:"name,omitempty"`
+	ID       string `json:"id,omitempty"`
+	Enabled  *bool  `json:"enabled,omitempty"`
+	Disabled *bool  `json:"disabled,omitempty"`
+	Action   string `json:"action,omitempty"`
+}
+
+func buildProfileToolbeltResponse(name string) (*ProfileToolbeltResponse, error) {
+	rep, err := catalog.Inspect(name)
+	if err != nil {
+		return nil, err
+	}
+	mcpMode := "none"
+	skillsMode := "none"
+	if len(rep.Profiles) > 0 {
+		mcpMode = rep.Profiles[0].MCP
+		skillsMode = rep.Profiles[0].Skills
+	}
+	disabledMCP := []string{}
+	disabledSkills := []string{}
+	disabledPlugins := []string{}
+	if rep.Toolbelt != nil {
+		if rep.Toolbelt.DisabledMCP != nil {
+			disabledMCP = rep.Toolbelt.DisabledMCP
+		}
+		if rep.Toolbelt.DisabledSkills != nil {
+			disabledSkills = rep.Toolbelt.DisabledSkills
+		}
+		if rep.Toolbelt.DisabledPlugins != nil {
+			disabledPlugins = rep.Toolbelt.DisabledPlugins
+		}
+	}
+	return &ProfileToolbeltResponse{
+		Profile:         name,
+		MCPMode:         mcpMode,
+		SkillsMode:      skillsMode,
+		DisabledMCP:     disabledMCP,
+		DisabledSkills:  disabledSkills,
+		DisabledPlugins: disabledPlugins,
+		Servers:         rep.Servers,
+		Skills:          rep.Skills,
+		Plugins:         rep.Plugins,
+		Checks:          rep.Checks,
+		Errors:          rep.Errors,
+		Warnings:        rep.Warnings,
+		Healthy:         rep.Healthy,
+	}, nil
+}
+
+func (s *Server) handleGetProfileToolbelt(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	resp, err := buildProfileToolbeltResponse(name)
+	if err != nil {
+		if strings.Contains(err.Error(), "does not exist") {
+			s.writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleSetProfileToolbeltItem(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
+	if err := config.ValidateProfileName(name); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !profile.ProfileExists(name) {
+		s.writeError(w, http.StatusNotFound, fmt.Sprintf("profile %q does not exist", name))
+		return
+	}
+
+	req, ok := bindJSON[SetToolbeltItemRequest](s, w, r)
+	if !ok {
+		return
+	}
+	itemName := strings.TrimSpace(req.Name)
+	if itemName == "" {
+		itemName = strings.TrimSpace(req.ID)
+	}
+	if itemName == "" {
+		s.writeError(w, http.StatusBadRequest, "item name (or id) is required")
+		return
+	}
+
+	var normKind string
+	switch kind {
+	case "mcp", "mcps", "server", "servers":
+		normKind = "mcp"
+		if st, err := profile.GetMcpStatus(name); err == nil && st.Mode == "isolated" {
+			s.writeError(w, http.StatusConflict, "MCP is isolated for this profile; switch to shared mode to toggle individual servers")
+			return
+		}
+	case "skill", "skills":
+		normKind = "skills"
+		if st, err := profile.GetSkillsStatus(name); err == nil && st.Mode == "isolated" {
+			s.writeError(w, http.StatusConflict, "Skills and plugins are isolated for this profile; switch to shared mode to toggle individual items")
+			return
+		}
+	case "plugin", "plugins":
+		normKind = "plugins"
+		if st, err := profile.GetSkillsStatus(name); err == nil && st.Mode == "isolated" {
+			s.writeError(w, http.StatusConflict, "Skills and plugins are isolated for this profile; switch to shared mode to toggle individual items")
+			return
+		}
+	default:
+		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid toolbelt kind %q: must be mcp, skills, or plugins", kind))
+		return
+	}
+
+	var enabled bool
+	switch {
+	case req.Enabled != nil:
+		enabled = *req.Enabled
+	case req.Disabled != nil:
+		enabled = !*req.Disabled
+	case strings.EqualFold(strings.TrimSpace(req.Action), "enable"):
+		enabled = true
+	case strings.EqualFold(strings.TrimSpace(req.Action), "disable"):
+		enabled = false
+	case strings.EqualFold(strings.TrimSpace(req.Action), "toggle"):
+		cfg, err := profile.LoadToolbeltConfig(config.GetProfileDir(name))
+		if err != nil {
+			s.writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		var list []string
+		switch normKind {
+		case "mcp":
+			list = cfg.DisabledMCP
+		case "skills":
+			list = cfg.DisabledSkills
+		case "plugins":
+			list = cfg.DisabledPlugins
+		}
+		currentlyDisabled := false
+		for _, v := range list {
+			if v == itemName {
+				currentlyDisabled = true
+				break
+			}
+		}
+		enabled = currentlyDisabled
+	default:
+		s.writeError(w, http.StatusBadRequest, "enabled, disabled, or action (enable|disable|toggle) is required")
+		return
+	}
+
+	if _, err := profile.SetToolbeltItemEnabled(name, normKind, itemName, enabled); err != nil {
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "invalid "):
+			s.writeError(w, http.StatusBadRequest, msg)
+		case strings.Contains(msg, "does not exist"):
+			s.writeError(w, http.StatusNotFound, msg)
+		default:
+			s.writeError(w, http.StatusUnprocessableEntity, msg)
+		}
+		return
+	}
+
+	if s.broker != nil {
+		s.broker.Broadcast(SSEEvent{
+			Event: "action",
+			Data: map[string]any{
+				"action":  "toolbelt",
+				"profile": name,
+				"kind":    normKind,
+				"name":    itemName,
+				"enabled": enabled,
+			},
+			Time: time.Now().UTC().Format(time.RFC3339),
+		})
+	}
+
+	resp, err := buildProfileToolbeltResponse(name)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {

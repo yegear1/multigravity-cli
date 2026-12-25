@@ -111,24 +111,47 @@ func LinkDevDotfiles(profileDir, hostHome string) {
 	symlinkIfMissing(filepath.Join(hostHome, ".git-credentials"), filepath.Join(profileDir, ".git-credentials"))
 }
 
-// LinkMCPConfig symlinks host mcp_config.json and antigravity/mcp schemas if not isolated
+// LinkMCPConfig symlinks host mcp_config.json and antigravity/mcp schemas if not isolated.
+// When disabled_mcp entries are configured, mcp_config.json is materialized with those keys omitted.
 func LinkMCPConfig(profileDir, hostHome string) {
 	if hasSentinel(profileDir, config.SentinelIsolatedMCP) {
 		return
 	}
 
-	hostMCP := filepath.Join(hostHome, ".gemini", "config", "mcp_config.json")
-	targetMCP := filepath.Join(profileDir, ".gemini", "config", "mcp_config.json")
-	symlinkIfMissing(hostMCP, targetMCP)
-
 	hostSchemas := filepath.Join(hostHome, ".gemini", "antigravity", "mcp")
 	targetSchemas := filepath.Join(profileDir, ".gemini", "antigravity", "mcp")
 	symlinkIfMissing(hostSchemas, targetSchemas)
+
+	if cfg, err := LoadToolbeltConfig(profileDir); err == nil {
+		if err := syncMCPToolbelt(profileDir, hostHome, cfg.DisabledMCP); err == nil {
+			return
+		}
+	}
+
+	hostMCP := filepath.Join(hostHome, ".gemini", "config", "mcp_config.json")
+	targetMCP := filepath.Join(profileDir, ".gemini", "config", "mcp_config.json")
+	symlinkIfMissing(hostMCP, targetMCP)
 }
 
-// LinkSkillsConfig symlinks host skills and plugins if not isolated
+// LinkSkillsConfig symlinks host skills and plugins if not isolated.
+// When disabled_skills or disabled_plugins are configured, the corresponding directory
+// uses managed per-entry symlinks omitting disabled items.
 func LinkSkillsConfig(profileDir, hostHome string) {
 	if hasSentinel(profileDir, config.SentinelIsolatedSkills) {
+		return
+	}
+
+	if cfg, err := LoadToolbeltConfig(profileDir); err == nil {
+		if err := syncDirToolbelt(profileDir, hostHome, "skills", cfg.DisabledSkills); err != nil {
+			hostSkills := filepath.Join(hostHome, ".gemini", "config", "skills")
+			targetSkills := filepath.Join(profileDir, ".gemini", "config", "skills")
+			symlinkIfMissing(hostSkills, targetSkills)
+		}
+		if err := syncDirToolbelt(profileDir, hostHome, "plugins", cfg.DisabledPlugins); err != nil {
+			hostPlugins := filepath.Join(hostHome, ".gemini", "config", "plugins")
+			targetPlugins := filepath.Join(profileDir, ".gemini", "config", "plugins")
+			symlinkIfMissing(hostPlugins, targetPlugins)
+		}
 		return
 	}
 

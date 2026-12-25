@@ -205,6 +205,9 @@ func (s *Server) setupRoutes() {
 	s.registerPair("POST", "/dev/logs", s.handlePostDevLogs)
 	s.registerPair("GET", "/catalog", s.handleCatalog)
 	s.registerPair("GET", "/profiles/{name}/catalog", s.handleCatalog)
+	s.registerPair("GET", "/profiles/{name}/toolbelt", s.handleGetProfileToolbelt)
+	s.registerPair("POST", "/profiles/{name}/toolbelt/{kind}", s.handleSetProfileToolbeltItem)
+	s.registerPair("PUT", "/profiles/{name}/toolbelt/{kind}", s.handleSetProfileToolbeltItem)
 
 	s.registerPair("GET", "/profiles", s.handleListProfiles)
 	s.registerPair("POST", "/profiles", s.handleCreateProfile)

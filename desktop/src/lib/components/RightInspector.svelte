@@ -6,6 +6,7 @@
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import Wrench from '@lucide/svelte/icons/wrench';
 	import QuotaBar from '$lib/components/QuotaBar.svelte';
 	import StatusDot from '$lib/components/StatusDot.svelte';
 	import { openExternalUrl } from '$lib/api/runtime';
@@ -173,6 +174,14 @@
 				>
 					<Laptop class="size-4" aria-hidden="true" />
 					<span>Abrir no Antigravity IDE</span>
+				</button>
+				<button
+					type="button"
+					onclick={() => (fleet.toolbeltOpen = true)}
+					class="flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs font-medium text-foreground hover:bg-hover tactile-press"
+				>
+					<Wrench class="size-4" aria-hidden="true" />
+					<span>Toolbelt (Skills/MCP)</span>
 				</button>
 			{/if}
 

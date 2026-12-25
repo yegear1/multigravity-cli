@@ -217,6 +217,34 @@ func TestInspectAbsoluteCommandMissing(t *testing.T) {
 	}
 }
 
+func TestInspectJSONCAndEmptyMCPConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("REAL_HOME", home)
+	t.Setenv("MULTIGRAVITY_HOME", t.TempDir())
+
+	bin := filepath.Join(home, "fake-mcp")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeMCP(t, filepath.Join(home, ".gemini", "config", "mcp_config.json"), "\xef\xbb\xbf{\n// comment\n\"mcpServers\": {\n\"ok\": {\"command\": \""+bin+"\",},\n},\n}\n")
+	report, err := Inspect("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Healthy || len(report.Servers) != 1 || report.Servers[0].ID != "ok" {
+		t.Fatalf("expected healthy JSONC catalog, got %+v", report)
+	}
+
+	writeMCP(t, filepath.Join(home, ".gemini", "config", "mcp_config.json"), "   \n// empty\n")
+	emptyRep, err := Inspect("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !emptyRep.Healthy || emptyRep.Warnings == 0 {
+		t.Fatalf("expected empty MCP config to warn without error, got %+v", emptyRep)
+	}
+}
+
 func writeMCP(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {

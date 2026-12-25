@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/ye-dev/multigravity-cli/internal/config"
 )
@@ -41,6 +42,24 @@ func isDir(path string) bool {
 		return false
 	}
 	return fi.IsDir()
+}
+
+func backupExisting(path string) (string, error) {
+	bak := path + ".bak"
+	if _, err := os.Lstat(bak); err == nil {
+		stamp := time.Now().UTC().Format("20060102T150405Z")
+		bak = fmt.Sprintf("%s.bak.%s", path, stamp)
+		for i := 1; ; i++ {
+			if _, statErr := os.Lstat(bak); os.IsNotExist(statErr) {
+				break
+			}
+			bak = fmt.Sprintf("%s.bak.%s.%d", path, stamp, i)
+		}
+	}
+	if err := os.Rename(path, bak); err != nil {
+		return "", fmt.Errorf("failed to back up %s to %s: %w", filepath.Base(path), filepath.Base(bak), err)
+	}
+	return bak, nil
 }
 
 // SharingStatus represents the sharing/isolation status of a profile resource
@@ -83,6 +102,20 @@ func GetMcpStatus(profile string) (*SharingStatus, error) {
 			Description: fmt.Sprintf("Profile %q shares host MCP servers -> %s", profile, target),
 		}, nil
 	}
+	if isManagedMCP(profileDir) && isRegularFile(targetMCP) {
+		cfg, _ := LoadToolbeltConfig(profileDir)
+		disabledCount := 0
+		if cfg != nil {
+			disabledCount = len(cfg.DisabledMCP)
+		}
+		return &SharingStatus{
+			Profile:     profile,
+			Resource:    "mcp",
+			Mode:        "shared",
+			Target:      filepath.Join(getHostHome(), ".gemini", "config", "mcp_config.json"),
+			Description: fmt.Sprintf("Profile %q shares host MCP servers (%d disabled).", profile, disabledCount),
+		}, nil
+	}
 	if isRegularFile(targetMCP) {
 		return &SharingStatus{
 			Profile:     profile,
@@ -121,14 +154,22 @@ func McpShare(profile string) ([]string, error) {
 
 	targetMCP := filepath.Join(profileDir, ".gemini", "config", "mcp_config.json")
 	if isSymlink(targetMCP) {
+		LinkMCPConfig(profileDir, getHostHome())
 		messages = append(messages, fmt.Sprintf("Profile %q is already sharing host MCP servers.", profile))
+		return messages, nil
+	}
+	if isManagedMCP(profileDir) {
+		LinkMCPConfig(profileDir, getHostHome())
+		messages = append(messages, fmt.Sprintf("Profile %q is now sharing host MCP servers.", profile))
 		return messages, nil
 	}
 
 	if isRegularFile(targetMCP) {
-		bak := targetMCP + ".bak"
-		_ = os.Rename(targetMCP, bak)
-		messages = append(messages, "Backed up existing mcp_config.json to mcp_config.json.bak")
+		bak, err := backupExisting(targetMCP)
+		if err != nil {
+			return nil, err
+		}
+		messages = append(messages, fmt.Sprintf("Backed up existing mcp_config.json to %s", filepath.Base(bak)))
 	}
 
 	LinkMCPConfig(profileDir, getHostHome())
@@ -146,7 +187,9 @@ func McpIsolate(profile string) ([]string, error) {
 	}
 
 	var messages []string
-	_ = touchFile(filepath.Join(profileDir, config.SentinelIsolatedMCP))
+	if err := touchFile(filepath.Join(profileDir, config.SentinelIsolatedMCP)); err != nil {
+		return nil, err
+	}
 
 	hostHome := getHostHome()
 	hostMCP := filepath.Join(hostHome, ".gemini", "config", "mcp_config.json")
@@ -155,17 +198,29 @@ func McpIsolate(profile string) ([]string, error) {
 	hostSchemas := filepath.Join(hostHome, ".gemini", "antigravity", "mcp")
 
 	if isSymlink(targetMCP) {
-		_ = os.Remove(targetMCP)
+		if err := os.Remove(targetMCP); err != nil {
+			return nil, fmt.Errorf("failed to remove mcp_config.json symlink: %w", err)
+		}
 		if isRegularFile(hostMCP) {
-			_ = CopyFile(hostMCP, targetMCP)
+			if err := CopyFile(hostMCP, targetMCP); err != nil {
+				return nil, fmt.Errorf("failed to copy host mcp_config.json: %w", err)
+			}
 			messages = append(messages, fmt.Sprintf("Copied host MCP config to standalone file for %q.", profile))
 		}
 	}
+	if isManagedMCP(profileDir) {
+		_ = os.Remove(managedMCPMarkerPath(profileDir))
+		messages = append(messages, fmt.Sprintf("Detached filtered MCP config as standalone file for %q.", profile))
+	}
 
 	if isSymlink(targetSchemas) {
-		_ = os.Remove(targetSchemas)
+		if err := os.Remove(targetSchemas); err != nil {
+			return nil, fmt.Errorf("failed to remove MCP schemas symlink: %w", err)
+		}
 		if isDir(hostSchemas) {
-			_ = CopyDir(hostSchemas, targetSchemas)
+			if err := CopyDir(hostSchemas, targetSchemas); err != nil {
+				return nil, fmt.Errorf("failed to copy host MCP schemas: %w", err)
+			}
 		}
 	}
 
@@ -195,14 +250,18 @@ func GetSkillsStatus(profile string) (*SharingStatus, error) {
 			Description: fmt.Sprintf("Profile %q has isolated skills/plugins (--isolated-skills active).", profile),
 		}, nil
 	}
-	if isSymlink(targetSkills) || isSymlink(targetPlugins) {
+	if isSymlink(targetSkills) || isSymlink(targetPlugins) || isManagedDir(targetSkills) || isManagedDir(targetPlugins) {
 		sTarget := "(none)"
 		if isSymlink(targetSkills) {
 			sTarget, _ = os.Readlink(targetSkills)
+		} else if isManagedDir(targetSkills) {
+			sTarget = filepath.Join(getHostHome(), ".gemini", "config", "skills") + " (filtered)"
 		}
 		pTarget := "(none)"
 		if isSymlink(targetPlugins) {
 			pTarget, _ = os.Readlink(targetPlugins)
+		} else if isManagedDir(targetPlugins) {
+			pTarget = filepath.Join(getHostHome(), ".gemini", "config", "plugins") + " (filtered)"
 		}
 		return &SharingStatus{
 			Profile:     profile,
@@ -252,18 +311,27 @@ func SkillsShare(profile string) ([]string, error) {
 	targetSkills := filepath.Join(profileDir, ".gemini", "config", "skills")
 	targetPlugins := filepath.Join(profileDir, ".gemini", "config", "plugins")
 
-	if isSymlink(targetSkills) && isSymlink(targetPlugins) {
+	skillsShared := isSymlink(targetSkills) || isManagedDir(targetSkills)
+	pluginsShared := isSymlink(targetPlugins) || isManagedDir(targetPlugins)
+	if skillsShared && pluginsShared {
+		LinkSkillsConfig(profileDir, getHostHome())
 		messages = append(messages, fmt.Sprintf("Profile %q is already sharing host skills and plugins.", profile))
 		return messages, nil
 	}
 
-	if isDir(targetSkills) && !isSymlink(targetSkills) {
-		_ = os.Rename(targetSkills, targetSkills+".bak")
-		messages = append(messages, "Backed up existing skills directory to skills.bak")
+	if isDir(targetSkills) && !isSymlink(targetSkills) && !isManagedDir(targetSkills) {
+		bak, err := backupExisting(targetSkills)
+		if err != nil {
+			return nil, err
+		}
+		messages = append(messages, fmt.Sprintf("Backed up existing skills directory to %s", filepath.Base(bak)))
 	}
-	if isDir(targetPlugins) && !isSymlink(targetPlugins) {
-		_ = os.Rename(targetPlugins, targetPlugins+".bak")
-		messages = append(messages, "Backed up existing plugins directory to plugins.bak")
+	if isDir(targetPlugins) && !isSymlink(targetPlugins) && !isManagedDir(targetPlugins) {
+		bak, err := backupExisting(targetPlugins)
+		if err != nil {
+			return nil, err
+		}
+		messages = append(messages, fmt.Sprintf("Backed up existing plugins directory to %s", filepath.Base(bak)))
 	}
 
 	LinkSkillsConfig(profileDir, getHostHome())
@@ -281,26 +349,40 @@ func SkillsIsolate(profile string) ([]string, error) {
 	}
 
 	var messages []string
-	_ = touchFile(filepath.Join(profileDir, config.SentinelIsolatedSkills))
+	if err := touchFile(filepath.Join(profileDir, config.SentinelIsolatedSkills)); err != nil {
+		return nil, err
+	}
 
 	hostHome := getHostHome()
 	hostSkills := filepath.Join(hostHome, ".gemini", "config", "skills")
 	hostPlugins := filepath.Join(hostHome, ".gemini", "config", "plugins")
 	targetSkills := filepath.Join(profileDir, ".gemini", "config", "skills")
 	targetPlugins := filepath.Join(profileDir, ".gemini", "config", "plugins")
+	cfg, _ := LoadToolbeltConfig(profileDir)
+	if cfg == nil {
+		cfg = &ToolbeltConfig{}
+	}
 
-	if isSymlink(targetSkills) {
-		_ = os.Remove(targetSkills)
+	if isSymlink(targetSkills) || isManagedDir(targetSkills) {
+		if err := os.RemoveAll(targetSkills); err != nil {
+			return nil, fmt.Errorf("failed to replace skills path: %w", err)
+		}
 		if isDir(hostSkills) {
-			_ = CopyDir(hostSkills, targetSkills)
+			if err := copyDirFiltered(hostSkills, targetSkills, cfg.DisabledSkills); err != nil {
+				return nil, fmt.Errorf("failed to copy host skills: %w", err)
+			}
 			messages = append(messages, fmt.Sprintf("Copied host skills to standalone directory for %q.", profile))
 		}
 	}
 
-	if isSymlink(targetPlugins) {
-		_ = os.Remove(targetPlugins)
+	if isSymlink(targetPlugins) || isManagedDir(targetPlugins) {
+		if err := os.RemoveAll(targetPlugins); err != nil {
+			return nil, fmt.Errorf("failed to replace plugins path: %w", err)
+		}
 		if isDir(hostPlugins) {
-			_ = CopyDir(hostPlugins, targetPlugins)
+			if err := copyDirFiltered(hostPlugins, targetPlugins, cfg.DisabledPlugins); err != nil {
+				return nil, fmt.Errorf("failed to copy host plugins: %w", err)
+			}
 			messages = append(messages, fmt.Sprintf("Copied host plugins to standalone directory for %q.", profile))
 		}
 	}

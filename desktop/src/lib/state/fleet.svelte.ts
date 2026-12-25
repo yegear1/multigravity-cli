@@ -85,6 +85,7 @@ export class FleetState {
 	sidebarOpen = $state(true);
 	sidecarOpen = $state(false);
 	logsOpen = $state(false);
+	toolbeltOpen = $state(false);
 	inspectorOpen = $state(true);
 	ecoMode = $state(false);
 
@@ -97,6 +98,8 @@ export class FleetState {
 	newSessionOpen = $state(false);
 	newSessionDefaultCwd = $state('');
 	awaySummary = $state<AwaySummary | null>(null);
+
+	toolbeltVersion = $state(0);
 
 	private stopSse: (() => void) | null = null;
 	private stopErrorBridge: (() => void) | null = null;
@@ -238,6 +241,12 @@ export class FleetState {
 						.getAuthStatus()
 						.then((list) => (this.authStatuses = list))
 						.catch(() => {});
+				}
+				if (evt.type === 'action' && evt.data && typeof evt.data === 'object') {
+					const action = (evt.data as { action?: unknown }).action;
+					if (action === 'toolbelt' || action === 'sharing') {
+						this.toolbeltVersion += 1;
+					}
 				}
 			}
 		});

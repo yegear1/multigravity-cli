@@ -70,6 +70,7 @@ func BuildAgentEnv(opts CreateSessionOptions) ([]string, error) {
 		if _, err := os.Stat(profileDir); os.IsNotExist(err) {
 			return nil, fmt.Errorf("profile %q does not exist", opts.Profile)
 		}
+		_ = profile.EnsureProfileLayout(profileDir)
 	} else {
 		profileDir = realHome
 	}

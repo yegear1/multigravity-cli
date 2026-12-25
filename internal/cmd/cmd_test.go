@@ -566,7 +566,7 @@ func TestRootCmdInteractiveAndCompletion(t *testing.T) {
 
 	// 3. Test mcpCmd.ValidArgsFunction
 	mcpActions, _ := mcpCmd.ValidArgsFunction(mcpCmd, []string{}, "")
-	if len(mcpActions) != 3 || mcpActions[0] != "status" {
+	if len(mcpActions) != 5 || mcpActions[0] != "status" || mcpActions[3] != "enable" || mcpActions[4] != "disable" {
 		t.Errorf("unexpected mcp action completions: %v", mcpActions)
 	}
 	mcpProfiles, _ := mcpCmd.ValidArgsFunction(mcpCmd, []string{"status"}, "")

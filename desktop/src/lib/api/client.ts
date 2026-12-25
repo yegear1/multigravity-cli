@@ -10,8 +10,10 @@ import type {
 	HandoffInput,
 	HubInstance,
 	ProfileInfo,
+	ProfileToolbelt,
 	QuotaServerPayload,
 	RouteCandidate,
+	ToolbeltItemKind,
 	WorktreeInfo,
 	WorktreeStatus
 } from '$lib/types';
@@ -363,5 +365,40 @@ export class ApiClient {
 		if (query.include_crash) params.set('include_crash', '1');
 		const qs = params.toString();
 		return this.request<DevLogQueryResponse>(`/api/v1/dev/logs${qs ? `?${qs}` : ''}`);
+	}
+
+	async getProfileToolbelt(profile: string): Promise<ProfileToolbelt> {
+		return this.request<ProfileToolbelt>(
+			`/api/v1/profiles/${encodeURIComponent(profile)}/toolbelt`
+		);
+	}
+
+	async setToolbeltItem(
+		profile: string,
+		kind: ToolbeltItemKind,
+		name: string,
+		enabled: boolean
+	): Promise<ProfileToolbelt> {
+		return this.request<ProfileToolbelt>(
+			`/api/v1/profiles/${encodeURIComponent(profile)}/toolbelt/${encodeURIComponent(kind)}`,
+			{
+				method: 'POST',
+				body: JSON.stringify({ name, enabled })
+			}
+		);
+	}
+
+	async setResourceSharing(
+		profile: string,
+		resource: 'mcp' | 'skills',
+		action: 'share' | 'isolate' | 'toggle'
+	): Promise<unknown> {
+		return this.request(
+			`/api/v1/profiles/${encodeURIComponent(profile)}/sharing/${encodeURIComponent(resource)}`,
+			{
+				method: 'POST',
+				body: JSON.stringify({ action })
+			}
+		);
 	}
 }

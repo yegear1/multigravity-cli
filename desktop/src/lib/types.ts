@@ -280,3 +280,61 @@ export interface DevLogQueryResponse {
 	totals: DevLogCounts;
 	previous_crash?: DevLogCrashTail;
 }
+
+export type ToolbeltItemKind = 'mcp' | 'skills' | 'plugins';
+
+export interface ToolbeltCheck {
+	name: string;
+	status: 'ok' | 'warning' | 'error' | string;
+	message: string;
+	detail?: string;
+}
+
+export interface ToolbeltServer {
+	id?: string;
+	name: string;
+	source: string;
+	transport: string;
+	command?: string;
+	url?: string;
+	status: 'ok' | 'warning' | 'error' | string;
+	detail?: string;
+	disabled?: boolean;
+}
+
+export interface ToolbeltSkill {
+	id?: string;
+	name: string;
+	source: string;
+	description?: string;
+	path: string;
+	status: 'ok' | 'warning' | 'error' | string;
+	detail?: string;
+	disabled?: boolean;
+}
+
+export interface ToolbeltPlugin {
+	id?: string;
+	name: string;
+	source: string;
+	path: string;
+	status: 'ok' | 'warning' | 'error' | string;
+	detail?: string;
+	disabled?: boolean;
+}
+
+export interface ProfileToolbelt {
+	profile: string;
+	mcp_mode: string;
+	skills_mode: string;
+	disabled_mcp: string[];
+	disabled_skills: string[];
+	disabled_plugins: string[];
+	servers: ToolbeltServer[];
+	skills: ToolbeltSkill[];
+	plugins: ToolbeltPlugin[];
+	checks: ToolbeltCheck[];
+	errors: number;
+	warnings: number;
+	healthy: boolean;
+}

@@ -22,10 +22,10 @@ var (
 )
 
 var mcpCmd = &cobra.Command{
-	Use:   "mcp <status|share|isolate|serve> [profile]",
+	Use:   "mcp <status|share|isolate|enable|disable|serve> [profile] [server]",
 	Short: "Manage MCP configuration for profiles or launch the native MCP server",
-	Long: `Manage MCP server configuration and schemas for profiles, or launch
-the native Multigravity Model Context Protocol (MCP) server over stdio or HTTP.`,
+	Long: `Manage MCP server configuration, per-profile server toggles, and schemas for profiles,
+or launch the native Multigravity Model Context Protocol (MCP) server over stdio or HTTP.`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
@@ -37,8 +37,26 @@ the native Multigravity Model Context Protocol (MCP) server over stdio or HTTP.`
 			return runMCPServer(cmd, args[1:])
 		}
 
+		if action == "enable" || action == "disable" {
+			if len(args) != 3 {
+				return fmt.Errorf("usage: multigravity mcp %s <profile> <server>", action)
+			}
+			profName := args[1]
+			serverName := args[2]
+			enabled := action == "enable"
+			if _, err := profile.SetToolbeltItemEnabled(profName, "mcp", serverName, enabled); err != nil {
+				return err
+			}
+			state := "disabled"
+			if enabled {
+				state = "enabled"
+			}
+			cmd.Printf("MCP server %q %s for profile %q.\n", serverName, state, profName)
+			return nil
+		}
+
 		if len(args) != 2 {
-			return fmt.Errorf("usage: multigravity mcp <status|share|isolate> <profile> or multigravity mcp serve")
+			return fmt.Errorf("usage: multigravity mcp <status|share|isolate> <profile>, multigravity mcp <enable|disable> <profile> <server>, or multigravity mcp serve")
 		}
 
 		profName := args[1]
@@ -79,7 +97,7 @@ the native Multigravity Model Context Protocol (MCP) server over stdio or HTTP.`
 			}
 			return nil
 		default:
-			return fmt.Errorf("usage: multigravity mcp <status|share|isolate> <profile> or multigravity mcp serve")
+			return fmt.Errorf("usage: multigravity mcp <status|share|isolate> <profile>, multigravity mcp <enable|disable> <profile> <server>, or multigravity mcp serve")
 		}
 	},
 }

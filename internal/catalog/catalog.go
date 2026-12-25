@@ -32,6 +32,7 @@ type Check struct {
 
 // Server is one MCP server definition. Env, headers, and args are never copied.
 type Server struct {
+	ID        string `json:"id,omitempty"`
 	Name      string `json:"name"`
 	Source    string `json:"source"`
 	Transport string `json:"transport"`
@@ -39,25 +40,30 @@ type Server struct {
 	URL       string `json:"url,omitempty"`
 	Status    string `json:"status"`
 	Detail    string `json:"detail,omitempty"`
+	Disabled  bool   `json:"disabled,omitempty"`
 }
 
 // Skill is one skills directory entry.
 type Skill struct {
+	ID          string `json:"id,omitempty"`
 	Name        string `json:"name"`
 	Source      string `json:"source"`
 	Description string `json:"description,omitempty"`
 	Path        string `json:"path"`
 	Status      string `json:"status"`
 	Detail      string `json:"detail,omitempty"`
+	Disabled    bool   `json:"disabled,omitempty"`
 }
 
 // Plugin is one plugins directory entry.
 type Plugin struct {
-	Name   string `json:"name"`
-	Source string `json:"source"`
-	Path   string `json:"path"`
-	Status string `json:"status"`
-	Detail string `json:"detail,omitempty"`
+	ID       string `json:"id,omitempty"`
+	Name     string `json:"name"`
+	Source   string `json:"source"`
+	Path     string `json:"path"`
+	Status   string `json:"status"`
+	Detail   string `json:"detail,omitempty"`
+	Disabled bool   `json:"disabled,omitempty"`
 }
 
 // ProfileBinding is the existing share/isolate mode for one profile.
@@ -69,15 +75,16 @@ type ProfileBinding struct {
 
 // Report is the inventory plus health of MCP servers and skills.
 type Report struct {
-	Scope    string           `json:"scope"`
-	Checks   []Check          `json:"checks"`
-	Servers  []Server         `json:"servers"`
-	Skills   []Skill          `json:"skills"`
-	Plugins  []Plugin         `json:"plugins"`
-	Profiles []ProfileBinding `json:"profiles,omitempty"`
-	Errors   int              `json:"errors"`
-	Warnings int              `json:"warnings"`
-	Healthy  bool             `json:"healthy"`
+	Scope    string                  `json:"scope"`
+	Checks   []Check                 `json:"checks"`
+	Servers  []Server                `json:"servers"`
+	Skills   []Skill                 `json:"skills"`
+	Plugins  []Plugin                `json:"plugins"`
+	Profiles []ProfileBinding        `json:"profiles,omitempty"`
+	Toolbelt *profile.ToolbeltConfig `json:"toolbelt,omitempty"`
+	Errors   int                     `json:"errors"`
+	Warnings int                     `json:"warnings"`
+	Healthy  bool                    `json:"healthy"`
 }
 
 type mcpFile struct {
@@ -115,13 +122,41 @@ func Inspect(profileName string) (*Report, error) {
 		}
 		report.Scope = profileName
 		root := config.GetProfileDir(profileName)
-		appendTree(report, profileName, root)
+		tbCfg, _ := profile.LoadToolbeltConfig(root)
+		if tbCfg == nil {
+			tbCfg = &profile.ToolbeltConfig{}
+		}
+		report.Toolbelt = tbCfg
+
 		mcpMode, skillsMode := bindingModes(profileName)
 		report.Profiles = []ProfileBinding{{
 			Profile: profileName,
 			MCP:     mcpMode,
 			Skills:  skillsMode,
 		}}
+
+		host := hostHome()
+		profileMCPPath := filepath.Join(root, ".gemini", "config", "mcp_config.json")
+		if mcpMode == "shared" && !dangling(profileMCPPath) {
+			readMCP(report, "host", filepath.Join(host, ".gemini", "config", "mcp_config.json"), disabledSet(tbCfg.DisabledMCP))
+		} else {
+			readMCP(report, profileName, profileMCPPath, nil)
+		}
+
+		profileSkillsPath := filepath.Join(root, ".gemini", "config", "skills")
+		if skillsMode == "shared" && !dangling(profileSkillsPath) {
+			readSkills(report, "host", filepath.Join(host, ".gemini", "config", "skills"), disabledSet(tbCfg.DisabledSkills))
+		} else {
+			readSkills(report, profileName, profileSkillsPath, nil)
+		}
+
+		profilePluginsPath := filepath.Join(root, ".gemini", "config", "plugins")
+		if skillsMode == "shared" && !dangling(profilePluginsPath) {
+			readPlugins(report, "host", filepath.Join(host, ".gemini", "config", "plugins"), disabledSet(tbCfg.DisabledPlugins))
+		} else {
+			readPlugins(report, profileName, profilePluginsPath, nil)
+		}
+
 		appendBinding(report, profileName, false)
 		finish(report)
 		return report, nil
@@ -143,11 +178,11 @@ func Inspect(profileName string) (*Report, error) {
 		appendBinding(report, name, true)
 		root := config.GetProfileDir(name)
 		if mcpMode == "isolated" || mcpMode == "standalone" {
-			readMCP(report, name, filepath.Join(root, ".gemini", "config", "mcp_config.json"))
+			readMCP(report, name, filepath.Join(root, ".gemini", "config", "mcp_config.json"), nil)
 		}
 		if skillsMode == "isolated" || skillsMode == "standalone" {
-			readSkills(report, name, filepath.Join(root, ".gemini", "config", "skills"))
-			readPlugins(report, name, filepath.Join(root, ".gemini", "config", "plugins"))
+			readSkills(report, name, filepath.Join(root, ".gemini", "config", "skills"), nil)
+			readPlugins(report, name, filepath.Join(root, ".gemini", "config", "plugins"), nil)
 		}
 	}
 	finish(report)
@@ -178,7 +213,11 @@ func Run(w io.Writer, report *Report) {
 		if srv.Transport == "http" {
 			target = srv.URL
 		}
-		fmt.Fprintf(w, "  %s  %s  %s  %s\n", srv.Source, srv.Name, srv.Transport, target)
+		state := ""
+		if srv.Disabled {
+			state = "  [disabled]"
+		}
+		fmt.Fprintf(w, "  %s  %s  %s  %s%s\n", srv.Source, srv.Name, srv.Transport, target, state)
 	}
 
 	fmt.Fprintln(w, "Skills")
@@ -190,6 +229,9 @@ func Run(w io.Writer, report *Report) {
 		if skill.Description != "" {
 			fmt.Fprintf(w, "  %s", skill.Description)
 		}
+		if skill.Disabled {
+			fmt.Fprint(w, "  [disabled]")
+		}
 		fmt.Fprintln(w)
 	}
 
@@ -198,7 +240,11 @@ func Run(w io.Writer, report *Report) {
 		fmt.Fprintln(w, "  (none)")
 	}
 	for _, plugin := range report.Plugins {
-		fmt.Fprintf(w, "  %s  %s\n", plugin.Source, plugin.Name)
+		state := ""
+		if plugin.Disabled {
+			state = "  [disabled]"
+		}
+		fmt.Fprintf(w, "  %s  %s%s\n", plugin.Source, plugin.Name, state)
 	}
 
 	fmt.Fprintln(w, "")
@@ -236,9 +282,28 @@ func finish(report *Report) {
 }
 
 func appendTree(report *Report, source, root string) {
-	readMCP(report, source, filepath.Join(root, ".gemini", "config", "mcp_config.json"))
-	readSkills(report, source, filepath.Join(root, ".gemini", "config", "skills"))
-	readPlugins(report, source, filepath.Join(root, ".gemini", "config", "plugins"))
+	readMCP(report, source, filepath.Join(root, ".gemini", "config", "mcp_config.json"), nil)
+	readSkills(report, source, filepath.Join(root, ".gemini", "config", "skills"), nil)
+	readPlugins(report, source, filepath.Join(root, ".gemini", "config", "plugins"), nil)
+}
+
+func disabledSet(items []string) map[string]struct{} {
+	if len(items) == 0 {
+		return nil
+	}
+	s := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		s[item] = struct{}{}
+	}
+	return s
+}
+
+func isDisabled(set map[string]struct{}, id string) bool {
+	if len(set) == 0 {
+		return false
+	}
+	_, ok := set[id]
+	return ok
 }
 
 func appendBinding(report *Report, name string, countDangling bool) {
@@ -272,7 +337,7 @@ func bindingModes(name string) (string, string) {
 	return mcpMode, skillsMode
 }
 
-func readMCP(report *Report, source, path string) {
+func readMCP(report *Report, source, path string, disabled map[string]struct{}) {
 	kind, err := pathKind(path)
 	if err != nil {
 		add(report, Check{
@@ -311,17 +376,27 @@ func readMCP(report *Report, source, path string) {
 		})
 		return
 	}
+	cleaned := profile.StripJSONC(data)
+	if len(strings.TrimSpace(string(cleaned))) == 0 {
+		add(report, Check{
+			Name:    source + " MCP config",
+			Status:  StatusWarning,
+			Message: fmt.Sprintf("%s MCP config: empty file", source),
+			Detail:  path,
+		})
+		return
+	}
 	var file mcpFile
-	if err := json.Unmarshal(data, &file); err != nil || file.MCPServers == nil {
-		if err != nil {
-			add(report, Check{
-				Name:    source + " MCP config",
-				Status:  StatusError,
-				Message: fmt.Sprintf("%s MCP config: invalid JSON", source),
-				Detail:  path,
-			})
-			return
-		}
+	if err := json.Unmarshal(cleaned, &file); err != nil {
+		add(report, Check{
+			Name:    source + " MCP config",
+			Status:  StatusError,
+			Message: fmt.Sprintf("%s MCP config: %s", source, profile.SanitizeJSONError(data, err)),
+			Detail:  path,
+		})
+		return
+	}
+	if file.MCPServers == nil {
 		add(report, Check{
 			Name:    source + " MCP config",
 			Status:  StatusWarning,
@@ -344,11 +419,17 @@ func readMCP(report *Report, source, path string) {
 	})
 	for _, name := range names {
 		srv := classifyServer(source, name, file.MCPServers[name])
+		srv.ID = name
+		srv.Disabled = isDisabled(disabled, name)
 		report.Servers = append(report.Servers, srv)
+		msg := fmt.Sprintf("%s MCP server %s: %s", source, name, srv.Detail)
+		if srv.Disabled {
+			msg += " (disabled)"
+		}
 		add(report, Check{
 			Name:    source + " MCP " + name,
 			Status:  srv.Status,
-			Message: fmt.Sprintf("%s MCP server %s: %s", source, name, srv.Detail),
+			Message: msg,
 			Detail:  srv.Detail,
 		})
 	}
@@ -405,12 +486,20 @@ func classifyURL(raw string) (string, string, string) {
 	return parsed.String(), "http " + parsed.String(), StatusOK
 }
 
-func readSkills(report *Report, source, path string) {
+func readSkills(report *Report, source, path string, disabled map[string]struct{}) {
 	entries, check := readDirEntries(source, "skills", path)
 	if check.Status != StatusOK {
 		add(report, check)
 		return
 	}
+	filtered := make([]os.DirEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Name() == profile.ToolbeltManagedMarker {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	entries = filtered
 	if len(entries) == 0 {
 		add(report, Check{
 			Name:    source + " skills",
@@ -427,14 +516,16 @@ func readSkills(report *Report, source, path string) {
 		Detail:  path,
 	})
 	for _, entry := range entries {
-		skillPath := filepath.Join(path, entry.Name())
+		id := entry.Name()
+		off := isDisabled(disabled, id)
+		skillPath := filepath.Join(path, id)
 		if dangling(skillPath) {
-			skill := Skill{Name: entry.Name(), Source: source, Path: skillPath, Status: StatusError, Detail: "dangling symlink"}
+			skill := Skill{ID: id, Name: id, Source: source, Path: skillPath, Status: StatusError, Detail: "dangling symlink", Disabled: off}
 			report.Skills = append(report.Skills, skill)
 			add(report, Check{
-				Name:    source + " skill " + entry.Name(),
+				Name:    source + " skill " + id,
 				Status:  StatusError,
-				Message: fmt.Sprintf("%s skill %s: dangling symlink", source, entry.Name()),
+				Message: fmt.Sprintf("%s skill %s: dangling symlink", source, id),
 				Detail:  skillPath,
 			})
 			continue
@@ -442,48 +533,60 @@ func readSkills(report *Report, source, path string) {
 		info, err := os.Stat(skillPath)
 		skillFile := filepath.Join(skillPath, "SKILL.md")
 		if err != nil || !info.IsDir() {
-			skill := Skill{Name: entry.Name(), Source: source, Path: skillPath, Status: StatusWarning, Detail: "not a skill directory"}
+			skill := Skill{ID: id, Name: id, Source: source, Path: skillPath, Status: StatusWarning, Detail: "not a skill directory", Disabled: off}
 			report.Skills = append(report.Skills, skill)
 			add(report, Check{
-				Name:    source + " skill " + entry.Name(),
+				Name:    source + " skill " + id,
 				Status:  StatusWarning,
-				Message: fmt.Sprintf("%s skill %s: not a skill directory", source, entry.Name()),
+				Message: fmt.Sprintf("%s skill %s: not a skill directory", source, id),
 				Detail:  skillPath,
 			})
 			continue
 		}
 		if _, err := os.Stat(skillFile); err != nil {
-			skill := Skill{Name: entry.Name(), Source: source, Path: skillPath, Status: StatusWarning, Detail: "missing SKILL.md"}
+			skill := Skill{ID: id, Name: id, Source: source, Path: skillPath, Status: StatusWarning, Detail: "missing SKILL.md", Disabled: off}
 			report.Skills = append(report.Skills, skill)
 			add(report, Check{
-				Name:    source + " skill " + entry.Name(),
+				Name:    source + " skill " + id,
 				Status:  StatusWarning,
-				Message: fmt.Sprintf("%s skill %s: missing SKILL.md", source, entry.Name()),
+				Message: fmt.Sprintf("%s skill %s: missing SKILL.md", source, id),
 				Detail:  skillPath,
 			})
 			continue
 		}
 		metaName, desc := readSkillMeta(skillFile)
 		if metaName == "" {
-			metaName = entry.Name()
+			metaName = id
 		}
-		skill := Skill{Name: metaName, Source: source, Description: desc, Path: skillPath, Status: StatusOK, Detail: "SKILL.md present"}
+		skill := Skill{ID: id, Name: metaName, Source: source, Description: desc, Path: skillPath, Status: StatusOK, Detail: "SKILL.md present", Disabled: off}
 		report.Skills = append(report.Skills, skill)
+		msg := fmt.Sprintf("%s skill %s: SKILL.md present", source, metaName)
+		if off {
+			msg += " (disabled)"
+		}
 		add(report, Check{
 			Name:    source + " skill " + metaName,
 			Status:  StatusOK,
-			Message: fmt.Sprintf("%s skill %s: SKILL.md present", source, metaName),
+			Message: msg,
 			Detail:  skillPath,
 		})
 	}
 }
 
-func readPlugins(report *Report, source, path string) {
+func readPlugins(report *Report, source, path string, disabled map[string]struct{}) {
 	entries, check := readDirEntries(source, "plugins", path)
 	if check.Status != StatusOK {
 		add(report, check)
 		return
 	}
+	filtered := make([]os.DirEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Name() == profile.ToolbeltManagedMarker {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	entries = filtered
 	if len(entries) == 0 {
 		add(report, Check{
 			Name:    source + " plugins",
@@ -500,14 +603,16 @@ func readPlugins(report *Report, source, path string) {
 		Detail:  path,
 	})
 	for _, entry := range entries {
-		pluginPath := filepath.Join(path, entry.Name())
+		id := entry.Name()
+		off := isDisabled(disabled, id)
+		pluginPath := filepath.Join(path, id)
 		if dangling(pluginPath) {
-			plugin := Plugin{Name: entry.Name(), Source: source, Path: pluginPath, Status: StatusError, Detail: "dangling symlink"}
+			plugin := Plugin{ID: id, Name: id, Source: source, Path: pluginPath, Status: StatusError, Detail: "dangling symlink", Disabled: off}
 			report.Plugins = append(report.Plugins, plugin)
 			add(report, Check{
-				Name:    source + " plugin " + entry.Name(),
+				Name:    source + " plugin " + id,
 				Status:  StatusError,
-				Message: fmt.Sprintf("%s plugin %s: dangling symlink", source, entry.Name()),
+				Message: fmt.Sprintf("%s plugin %s: dangling symlink", source, id),
 				Detail:  pluginPath,
 			})
 			continue
@@ -515,38 +620,42 @@ func readPlugins(report *Report, source, path string) {
 		metaPath := filepath.Join(pluginPath, "plugin.json")
 		data, err := os.ReadFile(metaPath)
 		if err != nil {
-			plugin := Plugin{Name: entry.Name(), Source: source, Path: pluginPath, Status: StatusWarning, Detail: "missing plugin.json"}
+			plugin := Plugin{ID: id, Name: id, Source: source, Path: pluginPath, Status: StatusWarning, Detail: "missing plugin.json", Disabled: off}
 			report.Plugins = append(report.Plugins, plugin)
 			add(report, Check{
-				Name:    source + " plugin " + entry.Name(),
+				Name:    source + " plugin " + id,
 				Status:  StatusWarning,
-				Message: fmt.Sprintf("%s plugin %s: missing plugin.json", source, entry.Name()),
+				Message: fmt.Sprintf("%s plugin %s: missing plugin.json", source, id),
 				Detail:  pluginPath,
 			})
 			continue
 		}
 		var meta pluginMeta
-		if err := json.Unmarshal(data, &meta); err != nil {
-			plugin := Plugin{Name: entry.Name(), Source: source, Path: pluginPath, Status: StatusError, Detail: "invalid plugin.json"}
+		if err := json.Unmarshal(profile.StripJSONC(data), &meta); err != nil {
+			plugin := Plugin{ID: id, Name: id, Source: source, Path: pluginPath, Status: StatusError, Detail: "invalid plugin.json", Disabled: off}
 			report.Plugins = append(report.Plugins, plugin)
 			add(report, Check{
-				Name:    source + " plugin " + entry.Name(),
+				Name:    source + " plugin " + id,
 				Status:  StatusError,
-				Message: fmt.Sprintf("%s plugin %s: invalid plugin.json", source, entry.Name()),
+				Message: fmt.Sprintf("%s plugin %s: invalid plugin.json", source, id),
 				Detail:  pluginPath,
 			})
 			continue
 		}
 		name := meta.Name
 		if name == "" {
-			name = entry.Name()
+			name = id
 		}
-		plugin := Plugin{Name: name, Source: source, Path: pluginPath, Status: StatusOK, Detail: "plugin.json present"}
+		plugin := Plugin{ID: id, Name: name, Source: source, Path: pluginPath, Status: StatusOK, Detail: "plugin.json present", Disabled: off}
 		report.Plugins = append(report.Plugins, plugin)
+		msg := fmt.Sprintf("%s plugin %s: plugin.json present", source, name)
+		if off {
+			msg += " (disabled)"
+		}
 		add(report, Check{
 			Name:    source + " plugin " + name,
 			Status:  StatusOK,
-			Message: fmt.Sprintf("%s plugin %s: plugin.json present", source, name),
+			Message: msg,
 			Detail:  pluginPath,
 		})
 	}
