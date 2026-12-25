@@ -7,15 +7,12 @@
 
 ## Active Task
 
-### [03.2] Swarm Scheduler, Account-Free Dispatch Failover & Built-in Stall Detector — Phase 2
-- Status: RUNNING
+### [03.3] Swarm REST/SSE Routes, MCP Tools & CLI Subcommands — Phase 3
+- Status: READY FOR PLANNING
 - Priority: P1
 - Spec: `docs/adr/decisions.md` (`[Spec 06.1]`)
-- Scope: `internal/swarm/` only (`router.go`, `prompt.go`, `scheduler.go` + unit tests).
-- [ ] Implement `internal/swarm/router.go` (account-free profile election & cooldown hooks for `auto`, `pool_round_robin`, `gateway`, `pinned`)
-- [ ] Implement `internal/swarm/prompt.go` (bounded <= 15 KB account-free continuation prompt synthesizer)
-- [ ] Implement `internal/swarm/scheduler.go` (wakeup queue, `TurnRunner` abstraction, `rate_limited` rotation, `verify_failed` escalation, events callback, built-in stall monitor)
-- [ ] Add hermetic unit tests and verify `go test -race -v ./internal/swarm/... && go vet ./internal/swarm/... && git diff --check`
+- Scope: `internal/server/routes_swarm.go`, `internal/mcp/tools_swarm.go`, `internal/cmd/swarm.go` (+ tests and minimal route/tool registration).
+- Description: Expose dual-prefix REST/SSE endpoints (`/api/v1/swarms*`, `/api/swarms*`, `GET /events`), MCP `2024-11-05` `swarm_*` tools, and `multigravity swarm` CLI subcommands backed by `internal/swarm`.
 
 ---
 
@@ -23,7 +20,8 @@
 
 | Task | Title | Commit(s) | Date |
 |---|---|---|---|
-| [03.1] | Account-Agnostic Swarm Core Package (`internal/swarm`) — Phase 1 | pending | 2026-12-25 |
+| [03.2] | Swarm Scheduler, Account-Free Failover, Prompt Synthesizer & Stall Detector — Phase 2 | pending | 2026-12-25 |
+| [03.1] | Account-Agnostic Swarm Core Package (`internal/swarm`) — Phase 1 | c5ddae6 | 2026-12-25 |
 | [02.3] | Per-Profile Toolbelt Toggles, JSONC Catalog Parser, Sharing Fixes & Desktop Panel | uncommitted | 2026-12-25 |
 | [02.2] | Add Cross-Platform `multigravity-e2e` Skill with Blind Vault & Dev-Logs Ring-Buffer Integration | — | 2026-12-25 |
 | [02.1] | Add Sanitized Error Ring-Buffer, HTTP/MCP Dev Logs, Desktop Error Bridge & Capped Daemon Log | ba6b76d | 2026-12-24 |
@@ -39,7 +37,6 @@
 
 > Tag pre-approved tasks having strictly disjoint file scopes with `[PARALLEL: Wx]` and `Paths: ...` for concurrent `task-queue` execution.
 
-- [ ] **[03.3]** Swarm REST/SSE Routes, MCP Tools & CLI Subcommands — Phase 3 (`internal/server/routes_swarm.go`, `internal/mcp/tools_swarm.go`, `internal/cmd/swarm.go`)
 - [ ] **[03.4]** Desktop Swarm View (Overview, Board, Members, Failover History, Apply) — Phase 4 (`desktop/`)
 
 ---
