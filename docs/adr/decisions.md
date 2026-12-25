@@ -24,6 +24,17 @@ type: architectural-decision-log
 
 ## Cumulative Decisions
 
+### 2026-12-25 [Account-Agnostic Multi-Profile Swarm Orchestrator (`internal/swarm`)]
+
+- **Context:** Antigravity's native `/swarm` command provides parallel multi-agent collaboration over a shared message board, but has two structural constraints for multi-account workflows: (1) it is gated behind `disable-model-invocation: true` in the official App/CLI and is not exposed in ACP clients such as T3 Code, and (2) all workers spawn under the coordinator's single `$HOME`/profile, allowing model switching (`swarm{action:"model"}`) but never account/profile failover. Meanwhile, `multigravity-cli` already implements strict `$HOME` + `GEMINI_FORCE_FILE_STORAGE=true` isolation, model-bucket quota routing (`SelectEligibleProfilesForModel`), cross-profile cooldown persistence (`~/.multigravity/cooldown-pool.json`), worktree-isolated dispatch (`dispatch plan` / `dispatch wave`), retry classification (`rate_limited` vs `verify_failed`), and an OpenAI/Anthropic gateway (`multigravity serve`).
+- **Decision:** Design an account-agnostic swarm layer (`internal/swarm`, **Spec 06.1** below) that decouples **logical member identity and shared memory** from **ephemeral account/profile assignment**:
+  - Store all swarm state (`board.jsonl`, `members.json`, `plan.json`) under `<repo>/.multigravity/swarms/<swarm-id>/`, never inside any profile's `$HOME/.gemini/`.
+  - Treat `board.jsonl` and the member's git worktree state as the sole continuation memory across turns so any worker can seamlessly rotate to another healthy profile on HTTP 429/`RESOURCE_EXHAUSTED` without copying OAuth tokens (`antigravity-oauth-token`, `jetski-standalone-oauth-token`), `installation_id`, or `conversations/*.db` across profiles.
+  - Support two account-agnostic execution paths: (a) transparent mid-turn failover through `multigravity serve` (`/v1/chat/completions`, `/v1/messages`) for gateway-backed runners (`claude`, `opencode`, `aider`, `codex`), and (b) turn-boundary profile rotation via `quota.SelectEligibleProfilesForModel` + `dispatch` for native headless `agy`.
+  - Expose dual-prefixed REST/SSE endpoints (`/api/v1/swarms*`, `/api/swarms*`, `GET /events`) for `desktop/` (Tauri + SvelteKit) and MCP `2024-11-05` tools (`swarm_*`) so any MCP-capable client (T3 Code, Cursor, Claude Code) can coordinate a multi-account swarm without relying on the native `/swarm` slash command.
+  - Document the end-to-end orchestration process in [`docs/swarm-orchestration.md`](../swarm-orchestration.md).
+- **Status:** Proposed (specification complete; implementation pending approval).
+
 ### 2026-11-01 [Subagent Wave Orchestration Hardening: Timeout Process Termination, Worktree .venv/PYTHONPATH Seeding, and Diagnostic Tails]
 
 - **Context:** Real-world multi-account parallel wave execution (`multigravity dispatch plan` via `task-queue`) exposed five operational bottlenecks: (1) `agy -p` with `gemini-3.8-flash-medium` and unrestricted thinking generated ~20,000 thinking tokens in a single turn and ran redundant baseline tests before creating files, exceeding 3m timeouts; (2) when `ExecutePlan` hit `context.DeadlineExceeded`, `WaitForTask` detached without terminating the running child session, and subsequent cross-process `multigravity dispatch cancel` calls failed to kill `task.PID` when `m.agentMgr` had no in-memory session, leaving orphaned `agy` processes that later mutated the base working tree; (3) ephemeral git worktrees (`.multigravity/worktrees/<id>`) lacked access to the base repository's `.venv` and `node_modules`, and Python editable installs (`.pth`) inside `<repo>/.venv` shadowed `<worktree>/src` unless `PYTHONPATH` prioritized the worktree; (4) `SubtaskResult` omitted `VerificationOutput`, `VerificationExitCode`, and `LogTail`, forcing orchestrator agents to burn tokens inspecting raw logs; and (5) `multigravity route` model IDs needed alignment with current `agy models` CLI identifiers (`gemini-3.8-flash-low`, `gemini-3.8-flash-medium`, `gemini-3.8-flash-high`, `claude-sonnet-4-6`).
@@ -193,3 +204,193 @@ type: architectural-decision-log
 
 ### [Spec 05.12] Synchronize `multigravity-orchestrator` Skill with `dispatch wave`, Line-Ranged `Read:`, and `gemini-3.8-flash-low` Defaults
 - **Objective:** Update `skills/multigravity-orchestrator/SKILL.md` to document single-command `multigravity dispatch wave --json`, line-ranged `Read: file.go:start-end` pre-injection, `gemini-3.8-flash-low` default for micro-contracts, and model-aware quota routing.
+
+### [Spec 06.1] Account-Agnostic Multi-Profile Swarm Orchestrator (`internal/swarm`, REST/SSE, MCP, Desktop)
+- **Status:** Proposed (Design Spec — no production code changes yet).
+- **Objective:** Provide a native-swarm-style collaborative message board (`board.jsonl`, `members.json`, `plan.json`) backed by `multigravity`'s existing multi-account quota router, cooldown pool, worktree isolation, dispatch engine, and desktop UI, allowing workers and coordinators to rotate transparently across multiple Antigravity accounts without leaking credentials.
+- **Process Guide:** See [`docs/swarm-orchestration.md`](../swarm-orchestration.md) for the operational workflow and orchestration diagrams.
+- **Invariants & Hard Constraints:**
+  1. MUST NOT copy, symlink, or export `antigravity-oauth-token`, `jetski-standalone-oauth-token`, `installation_id`, OS keyring entries, or `conversations/*.db` across profiles.
+  2. MUST keep swarm state under `<repo>/.multigravity/swarms/<swarm-id>/` (ignored via `.git/info/exclude`), never inside `$HOME/.gemini/`.
+  3. MUST preserve `GEMINI_FORCE_FILE_STORAGE=true` and `HOME` isolation on every worker execution (`internal/profile/env.go`).
+  4. MUST route profiles strictly through `quota.SelectEligibleProfilesForModel`, respecting the 1% absolute floor (15% for Tier 2/3 complex tasks) and `~/.multigravity/cooldown-pool.json`.
+  5. MUST serialize all writes to `board.jsonl` and `members.json` (mutex + atomic temp-rename for `members.json`/`plan.json`; append + fsync for `board.jsonl`).
+  6. MUST enforce disjoint mutable `paths` for concurrent authors in `workspace:"inherit"` mode; overlapping authors MUST use `workspace:"worktree"` (or `"mirror"`).
+- **1. On-Disk Storage Layout:**
+  ```text
+  <repo>/.multigravity/swarms/<swarm-id>/
+  ├── board.jsonl    # Append-only message & control log (JSON Lines, LF-delimited)
+  ├── members.json   # Atomic snapshot of logical roster, cursors, workspaces & account history
+  ├── plan.json      # Coordinator-maintained Overview model (<= 64 KB)
+  └── snapshots/     # Optional pruned summaries when board grows beyond tail compaction window
+  ```
+- **2. `board.jsonl` Line Schema (v1):**
+  Each line is a self-contained JSON object (`seq` starts at 1, strictly monotonic):
+  ```json
+  {
+    "seq": 12,
+    "agent": "parser",
+    "channel": "parser",
+    "text": "@verifier [done] Fixed lexer edge case in internal/parser/lex.go; go test ./internal/parser passed.",
+    "time": "2026-12-25T22:15:03Z",
+    "kind": "post",
+    "mentions": ["verifier"],
+    "all": false,
+    "channel_mentions": [],
+    "control": null,
+    "execution": {
+      "task_id": "tsk-01jxyz",
+      "profile": "dev-b",
+      "model": "gemini-3.8-flash-low",
+      "agent_type": "agy",
+      "failover_from": "dev-a",
+      "failover_reason": "rate_limited",
+      "tokens_used": 4120,
+      "duration_seconds": 18.4
+    },
+    "artifacts": [
+      { "type": "screenshot", "path": "/abs/path/ui.png", "caption": "Updated header alignment" },
+      { "type": "diff_ref", "task_id": "tsk-01jxyz", "files_changed": 1, "additions": 14, "deletions": 6 }
+    ]
+  }
+  ```
+  - `kind`: `"post"` (ordinary message), `"control"` (channel create/subscribe/unsubscribe/archive), `"system"` (failover notice, stall alert, completion marker).
+  - `channel`: omitted or `"main"` means default channel; visible to everyone. Non-`main` channels match `^[a-z][a-z0-9-]{0,23}$` (reserved: `main`, `all`, `here`).
+  - `control` (when `kind == "control"`): `{"op": "create|subscribe|unsubscribe|archive", "channel": "<name>", "topic": "<string>", "members": ["..."], "prev": {"<name>": [...]}, "next": {"<name>": [...]}}`.
+  - `execution`: records which isolated profile and model actually executed the turn (and `failover_from` if a mid-turn/retry account rotation occurred). Contains zero tokens or CSRF values.
+  - Completion convention: leading `[done]` after `@mention` (`@coordinator [done] ...`), or bare `[done] <summary>` by `coordinator` to silence the stall monitor.
+- **3. `members.json` Schema (v1):**
+  ```json
+  {
+    "version": 1,
+    "id": "swm-20261225-a1b2c3",
+    "title": "Parser rewrite and verifier pass",
+    "repo_path": "/abs/path/to/repo",
+    "base_commit": "0123456789abcdef0123456789abcdef01234567",
+    "status": "active",
+    "created_at": "2026-12-25T22:00:00Z",
+    "updated_at": "2026-12-25T22:15:03Z",
+    "channels": [
+      { "name": "parser", "topic": "lexer and parser", "created_by": "coordinator", "archived": false }
+    ],
+    "default_model": "gemini-3.8-flash-low",
+    "gateway_url": "http://127.0.0.1:8989",
+    "members": {
+      "coordinator": {
+        "name": "coordinator",
+        "role": "coordinator",
+        "state": "waiting",
+        "wake_mode": "mentions",
+        "wait_since": 12,
+        "last_read_seq": 12,
+        "last_post_seq": 4,
+        "channels": ["*"],
+        "profile_policy": "gateway",
+        "active_profile": "",
+        "killed": false
+      },
+      "parser": {
+        "name": "parser",
+        "role": "worker",
+        "brief_seq": 1,
+        "state": "waiting",
+        "wake_mode": "mentions",
+        "wait_since": 12,
+        "last_read_seq": 12,
+        "last_post_seq": 12,
+        "channels": ["parser"],
+        "workspace_mode": "worktree",
+        "worktree_id": "swm-parser-wt",
+        "worktree_path": "/abs/path/to/repo/.multigravity/worktrees/swm-parser-wt",
+        "branch": "multigravity/swm-a1b2c3-parser",
+        "paths": ["internal/parser/lex.go", "internal/parser/lex_test.go"],
+        "read": ["internal/parser/lex.go:1-120"],
+        "verify": "go test ./internal/parser",
+        "agent_type": "agy",
+        "model": "gemini-3.8-flash-low",
+        "profile_policy": "auto",
+        "preferred_profiles": [],
+        "exclude_profiles": ["dev-a"],
+        "active_profile": "dev-b",
+        "active_task_id": "",
+        "retry_count": 1,
+        "account_history": [
+          { "seq": 1, "task_id": "tsk-01jxy0", "profile": "dev-a", "model": "gemini-3.8-flash-low", "outcome": "rate_limited", "at": "2026-12-25T22:08:11Z" },
+          { "seq": 12, "task_id": "tsk-01jxyz", "profile": "dev-b", "model": "gemini-3.8-flash-low", "outcome": "completed", "at": "2026-12-25T22:15:03Z" }
+        ],
+        "failure": null,
+        "killed": false
+      }
+    }
+  }
+  ```
+  - `role`: `"coordinator" | "worker" | "verifier" | "monitor"`.
+  - `state`: `"waiting" | "working" | "stopped" | "killed"` (plus derived `"stuck"` if `working` with no heartbeat/log delta > 10m).
+  - `profile_policy`:
+    - `"auto"` (default): dynamically calls `quota.SelectEligibleProfilesForModel(1, model, weight, exclude...)` before every turn/wakeup.
+    - `"pool_round_robin"`: distributes concurrent wakeups evenly across eligible healthy profiles in the model's bucket (`gemini`, `argon`, `3p`).
+    - `"gateway"`: delegates failover mid-turn to `multigravity serve` (`/v1/chat/completions` or `/v1/messages`) for OpenAI/Anthropic-compatible runners.
+    - `"pinned"`: binds to `preferred_profiles[0]` unless cooldown triggers failover (explicit opt-in only).
+  - `workspace_mode`: reuses `dispatch.WorkspaceMode` (`"worktree" | "mirror" | "inherit"`). Read-only roles (`verifier`, `monitor`) default to `"inherit"`.
+  - `failure`: `null` or `{"kind": "rate_limited|verify_failed|empty_diff|timeout|quota|error", "message": "...", "at": "...", "task_id": "..."}`.
+- **4. `plan.json` Schema (v1, <= 64 KB):**
+  Mirrors the native Overview schema so `desktop/` renders progress cleanly without requiring a separate narrator LLM turn:
+  ```json
+  {
+    "version": 1,
+    "goal": { "title": "Rewrite parser lexer cleanly", "line": "Parallel fix, then cross-package verification." },
+    "tasks": { "parser": "Fix lexer edge cases", "verifier": "Run full parser regression suite" },
+    "threads": [
+      { "id": "t-parser", "title": "Lexer fix", "goal": "Resolve edge cases without changing tests.", "tasks": ["parser", "verifier"] }
+    ],
+    "updated_at": "2026-12-25T22:15:03Z"
+  }
+  ```
+- **5. REST & SSE Contracts (`internal/server/routes_swarm.go` via `registerPair`):**
+  Registered on both `/api/v1` and `/api` prefixes:
+  - `GET /api/v1/swarms?repo=<path>&status=<active|completed|cancelled>` — list swarms with head seq, member counts, and active profile summary.
+  - `POST /api/v1/swarms` — create swarm (`title`, `repo_path`, `default_model`, `profile_policy`, optional `plan`, optional initial `members`). Returns `201 Created`.
+  - `GET /api/v1/swarms/{id}?repo=<path>&since=<seq>&tail=<N>&channel=<name>&etag=<token>` — incremental poll (`unchanged: true`, or `delta: true` with only appended messages when prefix/roster match, matching `swarm_board` efficiency).
+  - `PATCH /api/v1/swarms/{id}` — update `title`, `status`, or `plan` (`plan.json`).
+  - `DELETE /api/v1/swarms/{id}?prune_worktrees=true` — archive/delete swarm (aborts if any member is `working` unless `force=true`).
+  - `POST /api/v1/swarms/{id}/members` — add member (or sharded group via `n` or `tasks[]`). Posts the public brief as `@name <brief>` and schedules wakeup.
+  - `PATCH /api/v1/swarms/{id}/members/{name}` — switch `model` (preserving member state/worktree), update `profile_policy` / `preferred_profiles`, or subscribe/unsubscribe channels.
+  - `DELETE /api/v1/swarms/{id}/members/{name}?merge=false&prune_worktree=true` — permanently kill member (stops active `dispatch` task first; optional safe merge check).
+  - `POST /api/v1/swarms/{id}/messages` — post message (`agent`, `channel`, `text`, optional `artifacts`). Triggers `@mention` / `@all` / `@#channel` wakeups.
+  - `GET /api/v1/swarms/{id}/messages?before=<seq>&limit=<N>&channel=<name>` — lazy pagination for older history.
+  - `POST /api/v1/swarms/{id}/channels` / `POST /api/v1/swarms/{id}/channels/{channel}/archive` — channel lifecycle controls.
+  - `POST /api/v1/swarms/{id}/members/{name}/apply` — apply/verify member worktree diff into base repo via existing `dispatch.ApplyTask`.
+  - `GET /api/v1/swarms/{id}/frame?path=<abs>` — serves allow-listed `png|jpg|jpeg|webp` artifacts (canonicalized via `realpath` inside repo or `.multigravity/swarms/`, <= 8 MB).
+  - **SSE Events (existing `GET /events` broker):**
+    - `swarm_board_post`: `{swarm_id, seq, agent, channel, mentions, all, failover_from?}`
+    - `swarm_member_state`: `{swarm_id, name, state, active_profile, model, task_id, failure?}`
+    - `swarm_failover`: `{swarm_id, name, from_profile, to_profile, reason, model, cooldown_ttl?}`
+    - `swarm_plan_updated`: `{swarm_id, updated_at}`
+    - `swarm_completed`: `{swarm_id, status, summary}`
+- **6. MCP Tool Contracts (`internal/mcp/tools_swarm.go`, spec `2024-11-05`):**
+  Allows T3 Code, Cursor, Claude Code, and Antigravity sessions to coordinate multi-account swarms without native `/swarm`:
+  - `swarm_create`: `{title, repo_path?, default_model?, profile_policy?, with_monitor?}` -> `{swarm_id, dir, status}`
+  - `swarm_status`: `{swarm_id, repo_path?}` -> `{id, title, status, head, channels, members[], active_profiles[], stalled[]}`
+  - `swarm_add`: `{swarm_id, name, brief, role?, model?, agent_type?, profile_policy?, workspace_mode?, paths?, read?, verify?, channels?, n?, tasks?}` -> `{added[], brief_seq}`
+  - `swarm_post`: `{swarm_id, text, agent?, channel?}` -> `{seq, woken[]}`
+  - `swarm_read`: `{swarm_id, since?, channel?, limit?, include_status?}` -> `{head, messages[], members?}`
+  - `swarm_wait`: `{swarm_id, since, member?, mentions_only?, timeout_seconds?}` -> `{head, woke_by, messages[], timed_out}` (blocks server-side with zero LLM token burn; defaults `timeout_seconds: 120`, capped at `300`)
+  - `swarm_model`: `{swarm_id, name?, model, profile_policy?}` -> `{updated[], model, quota_bucket}`
+  - `swarm_kill`: `{swarm_id, name, prune_worktree?}` -> `{killed[], pruned[]}`
+  - `swarm_plan_update`: `{swarm_id, goal, tasks, threads}` -> `{updated_at}`
+  - `swarm_apply`: `{swarm_id, name, dry_run?, no_prune?}` -> `dispatch.ApplyResult`
+  - Error contract: execution errors return `CallToolResult{IsError: true}`, never breaking stdio JSON-RPC framing (`stdout` reserved strictly for JSON-RPC).
+- **7. Scheduler, Failover & Stall Detection Mechanics:**
+  - **Wakeup rule:** `@name` wakes a `waiting` or `stopped` member (or `<name>-1..k` group prefix); `@all` wakes all non-killed members; `@#channel` wakes subscribers of an active channel (`@#main` rejected). `@name` is a wakeup doorbell, never a CC.
+  - **Profile election on wakeup:** before invoking `dispatch.Dispatch`, the scheduler maps `member.model` to its quota bucket (`gemini`, `argon`, `3p`) and calls `quota.SelectEligibleProfilesForModel`, excluding `member.exclude_profiles` and profiles active in `cooldown-pool.json`.
+  - **Context synthesis (account-free continuation):** constructs a bounded prompt (<= 15 KB) containing: (a) the member's original `brief` (`#brief_seq`), (b) unread board delta relevant to the member (referencing earlier posts by `#seq`), (c) line-ranged `Read:` slices / AST outlines, (d) current `git status --short` + diff stat of the member's worktree, and (e) previous failure tail (`<= 1000` bytes) when retrying.
+  - **Failure routing:**
+    - `rate_limited`: parse reset TTL (`ParseQuotaResetDuration`), persist cooldown (`SourceCooldown`), append failed profile to `account_history`, re-elect a different healthy profile **without** escalating model tier, and retry the turn immediately.
+    - `verify_failed`: call `quota.EscalateModel`, inject `SynthesizeCascadeRetryPrompt`, exclude failed profile, and retry (up to max retry budget).
+    - `timeout` / `empty_diff`: attempt verify-on-timeout recovery; otherwise rotate profile once before surfacing `failure` to `@coordinator`.
+  - **Built-in lightweight stall monitor (no LLM required by default):** Go ticker inside `internal/swarm` checks every 60 s whether all non-killed members are `waiting`/`stopped` with unread mentions or pending wakeups, or any `working` member exceeded 10 min without log/transcript growth, emitting a `kind:"system"` `[stall]` post to `@coordinator` and an SSE `swarm_member_state` event.
+- **8. Phased Implementation Plan:**
+  1. **Phase 1 — Core Package (`internal/swarm`):** types, atomic JSONL/JSON store, mention/channel parser (unit-tested with table-driven cases mirroring `channels.mjs`), and `plan.json` validator.
+  2. **Phase 2 — Scheduler & Account-Free Dispatch Integration:** wakeup queue, `SelectEligibleProfilesForModel` routing, bounded prompt synthesis from `board.jsonl` + worktree state, `rate_limited` rotation, `verify_failed` escalation, and built-in stall detector.
+  3. **Phase 3 — Perimeter (`internal/server/routes_swarm.go`, `internal/mcp/tools_swarm.go`, `internal/cmd/swarm.go`):** dual-prefix REST routes, SSE events, MCP tools, and CLI subcommands (`multigravity swarm ...`).
+  4. **Phase 4 — Desktop UI (`desktop/`):** new Swarm view/tab subscribing to SSE, displaying Overview (`plan.json`), Board feed (`#seq` jumps, channel filters), Members roster (showing **active account + failover history badge** like `dev-a → 429 → dev-b`), and worktree diff/apply controls.
