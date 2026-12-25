@@ -37,4 +37,17 @@ describe('StatusBar', () => {
 		expect(fleet.stageMode).toBe('grid');
 		expect(gridTab).toHaveAttribute('aria-selected', 'true');
 	});
+
+	it('shows idle unauthenticated state instead of Tudo certo when no account is connected', () => {
+		const fleet = new FleetState();
+		fleet.profiles = [{ name: 'e2e-a', path: '/p/e2e-a', is_running: false, type: 'full' }];
+		fleet.authStatuses = [{ profile: 'e2e-a', authenticated: false }];
+
+		render(StatusBar, {
+			context: new Map([[FLEET_KEY, fleet]])
+		});
+
+		expect(screen.getByText('Sem conta conectada')).toBeInTheDocument();
+		expect(screen.queryByText('Tudo certo')).not.toBeInTheDocument();
+	});
 });

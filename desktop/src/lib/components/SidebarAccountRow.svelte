@@ -8,12 +8,15 @@
 		ProfileInfo,
 		ProfileQuotaSummary
 	} from '$lib/types';
+	import { formatTokens } from '$lib/utils/format';
 
 	type Props = {
 		profile: ProfileInfo;
 		auth?: AuthProfileStatus;
 		quota?: ProfileQuotaSummary;
 		hub?: HubInstance;
+		diskSize?: string;
+		tokens?: number;
 		hubLoading?: boolean;
 		hubActive?: boolean;
 		selected?: boolean;
@@ -27,6 +30,8 @@
 		auth,
 		quota,
 		hub,
+		diskSize,
+		tokens,
 		hubLoading = false,
 		hubActive = false,
 		selected = false,
@@ -108,4 +113,15 @@
 		<QuotaBar label="5h" pct={quota?.fiveHourPct ?? null} />
 		<QuotaBar label="7d" pct={quota?.weeklyPct ?? null} />
 	</div>
+
+	{#if diskSize || (tokens !== undefined && tokens > 0)}
+		<div
+			class="flex items-center justify-between gap-2 pt-1 border-t border-border text-[11px] font-mono tabular-nums text-muted-foreground"
+		>
+			<span class="truncate">
+				{tokens !== undefined && tokens > 0 ? `${formatTokens(tokens)} tok` : '— tok'}
+			</span>
+			<span class="shrink-0">{diskSize || '—'}</span>
+		</div>
+	{/if}
 </div>

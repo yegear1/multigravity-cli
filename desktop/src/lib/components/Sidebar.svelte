@@ -154,6 +154,8 @@
 							auth={fleet.authMap.get(profile.name)}
 							quota={fleet.quotaMap.get(profile.name)}
 							hub={fleet.hubMap.get(profile.name)}
+							diskSize={fleet.statsMap.get(profile.name)?.size}
+							tokens={fleet.historyMap.get(profile.name)?.summary.total_tokens}
 							hubLoading={Boolean(fleet.hubLoading[profile.name])}
 							hubActive={fleet.stageKind === 'hub' && fleet.activeHub?.profile === profile.name}
 							selected={fleet.selectedProfileName === profile.name}

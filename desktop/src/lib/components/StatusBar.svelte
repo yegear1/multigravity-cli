@@ -18,6 +18,8 @@
 		{ id: 'focus', label: 'Foco' }
 	];
 
+	const authenticatedCount = $derived(fleet.authStatuses.filter((a) => a.authenticated).length);
+
 	const statusSummary = $derived.by(() => {
 		const c = fleet.attentionCounts;
 		if (c.blocked > 0) return { state: 'blocked' as const, text: `${c.blocked} aguardando` };
@@ -25,6 +27,9 @@
 			return { state: 'quota_exhausted' as const, text: `${c.quota_exhausted} sem cota` };
 		}
 		if (c.working > 0) return { state: 'working' as const, text: `${c.working} trabalhando` };
+		if (fleet.profiles.length > 0 && fleet.authStatuses.length > 0 && authenticatedCount === 0) {
+			return { state: 'idle' as const, text: 'Sem conta conectada' };
+		}
 		return { state: 'done' as const, text: 'Tudo certo' };
 	});
 </script>
