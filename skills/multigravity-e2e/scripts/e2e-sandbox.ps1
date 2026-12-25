@@ -8,6 +8,8 @@
     init [run_id]                     Create isolated sandbox, git repo, port & token file
     check-tauri-diff [base_ref]       Exit 0 if desktop/src-tauri/ changed, 10 if unchanged
     vault-check <qa_home> <profile>   Blindly check auth status & vault presence (no secrets printed)
+    capture-cursor <run_dir>          Save current dev-logs latest_id cursor to state dir
+    capture-devlogs <run_dir> [level] [out_name]  Save delta Markdown summary + error count
     teardown <run_dir>                Stop recorded daemon PID and remove sandbox directory
 #>
 
@@ -19,7 +21,10 @@ param(
     [string]$Arg1 = "",
 
     [Parameter(Position = 2)]
-    [string]$Arg2 = ""
+    [string]$Arg2 = "",
+
+    [Parameter(Position = 3)]
+    [string]$Arg3 = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -186,6 +191,71 @@ function Invoke-VaultCheck([string]$QaHome, [string]$Profile) {
     exit 3
 }
 
+function Read-StateEnv([string]$RunDir) {
+    $StatePath = Join-Path $RunDir "state.env"
+    if (-not (Test-Path $StatePath)) {
+        throw "state.env not found in $RunDir"
+    }
+    $Map = @{}
+    foreach ($Line in Get-Content -Path $StatePath) {
+        $Idx = $Line.IndexOf('=')
+        if ($Idx -gt 0) {
+            $Map[$Line.Substring(0, $Idx)] = $Line.Substring($Idx + 1)
+        }
+    }
+    return $Map
+}
+
+function Invoke-CaptureCursor([string]$RunDir) {
+    if ([string]::IsNullOrWhiteSpace($RunDir)) {
+        throw "usage: e2e-sandbox.ps1 capture-cursor <run_dir>"
+    }
+    $State = Read-StateEnv $RunDir
+    $ApiUrl = $State["MULTIGRAVITY_API_URL"]
+    $Token = (Get-Content -Path $State["TOKEN_FILE"] -Raw).Trim()
+    $Resp = Invoke-RestMethod -Uri "$ApiUrl/api/v1/dev/logs?limit=1" -Headers @{ Authorization = "Bearer $Token" } -Method Get
+    $Cursor = 0
+    if ($Resp.data -and $null -ne $Resp.data.latest_id) {
+        $Cursor = [int64]$Resp.data.latest_id
+    }
+    Set-Content -Path (Join-Path $RunDir "devlogs.cursor") -Value "$Cursor" -Encoding ASCII
+    Write-Output "$Cursor"
+}
+
+function Invoke-CaptureDevLogs([string]$RunDir, [string]$Level, [string]$OutName) {
+    if ([string]::IsNullOrWhiteSpace($RunDir)) {
+        throw "usage: e2e-sandbox.ps1 capture-devlogs <run_dir> [level] [out_name]"
+    }
+    if ([string]::IsNullOrWhiteSpace($Level)) { $Level = "warn" }
+    if ([string]::IsNullOrWhiteSpace($OutName)) { $OutName = "dev-logs-summary.md" }
+
+    $State = Read-StateEnv $RunDir
+    $ApiUrl = $State["MULTIGRAVITY_API_URL"]
+    $EvidenceDir = $State["EVIDENCE_DIR"]
+    $Token = (Get-Content -Path $State["TOKEN_FILE"] -Raw).Trim()
+    $Cursor = "0"
+    $CursorFile = Join-Path $RunDir "devlogs.cursor"
+    if (Test-Path $CursorFile) {
+        $Cursor = (Get-Content -Path $CursorFile -Raw).Trim()
+    }
+    $MgBin = Find-MultigravityBin
+    New-Item -ItemType Directory -Force -Path $EvidenceDir | Out-Null
+    $OutPath = Join-Path $EvidenceDir $OutName
+
+    & $MgBin dev-logs --url $ApiUrl --token $Token --since-id $Cursor --level $Level --include-crash --format markdown |
+        Set-Content -Path $OutPath -Encoding UTF8
+
+    $JsonRaw = (& $MgBin dev-logs --url $ApiUrl --token $Token --since-id $Cursor --level $Level --include-crash --json) -join "`n"
+    $Parsed = $JsonRaw | ConvertFrom-Json
+    $Payload = if ($Parsed.data) { $Parsed.data } else { $Parsed }
+    $Entries = @()
+    if ($Payload.entries) { $Entries = @($Payload.entries) }
+    $ErrCount = ($Entries | Where-Object { "$($_.level)".ToLowerInvariant() -in @("error", "fatal", "panic") }).Count
+    $LatestId = if ($null -ne $Payload.latest_id) { [int64]$Payload.latest_id } else { 0 }
+
+    Write-Output "SAVED=$OutPath SINCE_ID=$Cursor LATEST_ID=$LatestId ENTRIES=$($Entries.Count) ERRORS=$ErrCount"
+}
+
 function Invoke-Teardown([string]$RunDir) {
     if ([string]::IsNullOrWhiteSpace($RunDir)) {
         throw "usage: e2e-sandbox.ps1 teardown <run_dir>"
@@ -222,9 +292,11 @@ switch ($Command.ToLowerInvariant()) {
     "init" { Invoke-Init $Arg1 }
     "check-tauri-diff" { Invoke-CheckTauriDiff $Arg1 }
     "vault-check" { Invoke-VaultCheck $Arg1 $Arg2 }
+    "capture-cursor" { Invoke-CaptureCursor $Arg1 }
+    "capture-devlogs" { Invoke-CaptureDevLogs $Arg1 $Arg2 $Arg3 }
     "teardown" { Invoke-Teardown $Arg1 }
     default {
-        Write-Output "usage: e2e-sandbox.ps1 <init|check-tauri-diff|vault-check|teardown> [args...]"
+        Write-Output "usage: e2e-sandbox.ps1 <init|check-tauri-diff|vault-check|capture-cursor|capture-devlogs|teardown> [args...]"
         exit 0
     }
 }

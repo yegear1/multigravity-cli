@@ -8,6 +8,8 @@
 #   init [run_id]                     Create isolated sandbox, git repo, port & token file
 #   check-tauri-diff [base_ref]       Exit 0 if desktop/src-tauri/ changed, 10 if unchanged
 #   vault-check <qa_home> <profile>   Blindly check auth status & vault presence (no secrets printed)
+#   capture-cursor <run_dir>          Save current dev-logs latest_id cursor to state dir
+#   capture-devlogs <run_dir> [level] [out_name]  Save delta Markdown summary + error count
 #   teardown <run_dir>                Stop recorded daemon PID and remove sandbox directory
 # ==============================================================================
 
@@ -171,6 +173,89 @@ cmd_vault_check() {
   return 3
 }
 
+cmd_capture_cursor() {
+  if [[ $# -lt 1 ]]; then
+    echo "usage: $0 capture-cursor <run_dir>" >&2
+    exit 1
+  fi
+  local run_dir="$1"
+  local state_file="${run_dir}/state.env"
+  if [[ ! -f "${state_file}" ]]; then
+    echo "error: state.env not found in ${run_dir}" >&2
+    exit 1
+  fi
+
+  local api_url token_file token
+  api_url="$(awk -F= '$1=="MULTIGRAVITY_API_URL"{print substr($0,index($0,"=")+1)}' "${state_file}")"
+  token_file="$(awk -F= '$1=="TOKEN_FILE"{print substr($0,index($0,"=")+1)}' "${state_file}")"
+  token="$(tr -d '\r\n' < "${token_file}")"
+
+  local body
+  body="$(curl -fsS -H "Authorization: Bearer ${token}" "${api_url}/api/v1/dev/logs?limit=1")"
+  local cursor
+  cursor="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(int((d.get("data") or {}).get("latest_id") or 0))' <<< "${body}")"
+  printf '%s\n' "${cursor}" > "${run_dir}/devlogs.cursor"
+  printf '%s\n' "${cursor}"
+}
+
+cmd_capture_devlogs() {
+  if [[ $# -lt 1 ]]; then
+    echo "usage: $0 capture-devlogs <run_dir> [level] [out_name]" >&2
+    exit 1
+  fi
+  local run_dir="$1"
+  local level="${2:-warn}"
+  local out_name="${3:-dev-logs-summary.md}"
+  local state_file="${run_dir}/state.env"
+  if [[ ! -f "${state_file}" ]]; then
+    echo "error: state.env not found in ${run_dir}" >&2
+    exit 1
+  fi
+
+  local api_url token_file evidence_dir token cursor mg_bin
+  api_url="$(awk -F= '$1=="MULTIGRAVITY_API_URL"{print substr($0,index($0,"=")+1)}' "${state_file}")"
+  token_file="$(awk -F= '$1=="TOKEN_FILE"{print substr($0,index($0,"=")+1)}' "${state_file}")"
+  evidence_dir="$(awk -F= '$1=="EVIDENCE_DIR"{print substr($0,index($0,"=")+1)}' "${state_file}")"
+  token="$(tr -d '\r\n' < "${token_file}")"
+  cursor="0"
+  if [[ -f "${run_dir}/devlogs.cursor" ]]; then
+    cursor="$(tr -d '[:space:]' < "${run_dir}/devlogs.cursor")"
+  fi
+  mg_bin="$(find_mg_bin)"
+
+  mkdir -p "${evidence_dir}"
+  local out_path="${evidence_dir}/${out_name}"
+  local json_out
+
+  "${mg_bin}" dev-logs \
+    --url "${api_url}" \
+    --token "${token}" \
+    --since-id "${cursor}" \
+    --level "${level}" \
+    --include-crash \
+    --format markdown > "${out_path}"
+
+  json_out="$("${mg_bin}" dev-logs \
+    --url "${api_url}" \
+    --token "${token}" \
+    --since-id "${cursor}" \
+    --level "${level}" \
+    --include-crash \
+    --json)"
+
+  local err_count total_count latest_id
+  read -r err_count total_count latest_id < <(python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+payload = d.get("data", d) if isinstance(d, dict) else {}
+entries = payload.get("entries") or []
+errs = sum(1 for e in entries if str(e.get("level", "")).lower() in ("error", "fatal", "panic"))
+print(errs, len(entries), int(payload.get("latest_id") or 0))
+' <<< "${json_out}")
+
+  echo "SAVED=${out_path} SINCE_ID=${cursor} LATEST_ID=${latest_id} ENTRIES=${total_count} ERRORS=${err_count}"
+}
+
 cmd_teardown() {
   if [[ $# -lt 1 ]]; then
     echo "usage: $0 teardown <run_dir>" >&2
@@ -227,11 +312,17 @@ main() {
     vault-check)
       cmd_vault_check "$@"
       ;;
+    capture-cursor)
+      cmd_capture_cursor "$@"
+      ;;
+    capture-devlogs)
+      cmd_capture_devlogs "$@"
+      ;;
     teardown)
       cmd_teardown "$@"
       ;;
     -h|--help|help|"")
-      sed -n '2,12p' "${BASH_SOURCE[0]}"
+      sed -n '2,14p' "${BASH_SOURCE[0]}"
       exit 0
       ;;
     *)
