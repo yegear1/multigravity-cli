@@ -348,4 +348,6 @@ func (s *Server) setupRoutes() {
 	s.registerPair("GET", "/mcp/sse", s.handleMCPSSE)
 	s.register("POST", "/mcp/messages", s.handleMCPMessage)
 	s.registerPair("POST", "/mcp/messages", s.handleMCPMessage)
+
+	s.setupSwarmRoutes()
 }

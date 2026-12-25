@@ -543,6 +543,444 @@
     }
   },
   {
+    "name": "swarm_add",
+    "description": "Add a logical member (or sharded group via n or tasks) to a swarm and post its public brief.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_type": {
+          "type": "string",
+          "description": "Agent runner type (e.g. agy, claude, aider, opencode, codex)."
+        },
+        "brief": {
+          "type": "string",
+          "description": "Public assignment brief posted as @name \u003cbrief\u003e."
+        },
+        "channels": {
+          "type": "array",
+          "description": "Initial channel subscriptions.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model": {
+          "type": "string",
+          "description": "Target model override for this member."
+        },
+        "n": {
+          "type": "integer",
+          "description": "Spawn n copies named \u003cname\u003e-1..\u003cname\u003e-\u003cn\u003e sharing the same brief."
+        },
+        "name": {
+          "type": "string",
+          "description": "Member name (or base name when n \u003e 1 or tasks is set)."
+        },
+        "paths": {
+          "type": "array",
+          "description": "Mutable file/directory ownership globs for this member.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "profile_policy": {
+          "type": "string",
+          "description": "Profile routing policy: auto, pool_round_robin, gateway, or pinned.",
+          "enum": [
+            "auto",
+            "pool_round_robin",
+            "gateway",
+            "pinned"
+          ]
+        },
+        "read": {
+          "type": "array",
+          "description": "Line-ranged read hints injected into synthesized prompts.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "repo_path": {
+          "type": "string",
+          "description": "Repository path containing the swarm (defaults to cwd)."
+        },
+        "role": {
+          "type": "string",
+          "description": "Member role: worker, verifier, monitor, or coordinator.",
+          "enum": [
+            "worker",
+            "verifier",
+            "monitor",
+            "coordinator"
+          ]
+        },
+        "swarm_id": {
+          "type": "string",
+          "description": "Unique swarm identifier."
+        },
+        "tasks": {
+          "type": "array",
+          "description": "Spawn sharded copies named \u003cname\u003e-1..\u003cname\u003e-\u003ck\u003e, one per task slice.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "verify": {
+          "type": "string",
+          "description": "Verification command executed after the member turn."
+        },
+        "workspace_mode": {
+          "type": "string",
+          "description": "Workspace isolation mode: worktree, mirror, or inherit.",
+          "enum": [
+            "worktree",
+            "mirror",
+            "inherit"
+          ]
+        }
+      },
+      "required": [
+        "swarm_id",
+        "name",
+        "brief"
+      ]
+    }
+  },
+  {
+    "name": "swarm_apply",
+    "description": "Apply a swarm member's completed worktree diff into the base repository via dispatch.ApplyTask.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dry_run": {
+          "type": "boolean",
+          "description": "Simulate applying the patch without modifying the repository."
+        },
+        "name": {
+          "type": "string",
+          "description": "Member name whose task worktree diff should be applied."
+        },
+        "no_prune": {
+          "type": "boolean",
+          "description": "Keep the ephemeral worktree and branch after applying."
+        },
+        "repo_path": {
+          "type": "string",
+          "description": "Repository path containing the swarm (defaults to cwd)."
+        },
+        "swarm_id": {
+          "type": "string",
+          "description": "Unique swarm identifier."
+        }
+      },
+      "required": [
+        "swarm_id",
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "swarm_create",
+    "description": "Create an account-agnostic multi-profile swarm under \u003crepo\u003e/.multigravity/swarms/\u003cswarm-id\u003e/.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "default_model": {
+          "type": "string",
+          "description": "Default model assigned to new swarm members."
+        },
+        "profile_policy": {
+          "type": "string",
+          "description": "Default profile routing policy for coordinator/members: auto, pool_round_robin, gateway, or pinned.",
+          "enum": [
+            "auto",
+            "pool_round_robin",
+            "gateway",
+            "pinned"
+          ]
+        },
+        "repo_path": {
+          "type": "string",
+          "description": "Repository path where .multigravity/swarms state is stored (defaults to cwd)."
+        },
+        "title": {
+          "type": "string",
+          "description": "Human-readable title for the swarm."
+        },
+        "with_monitor": {
+          "type": "boolean",
+          "description": "When true, adds a monitor member watching for stalled workers."
+        }
+      },
+      "required": [
+        "title"
+      ]
+    }
+  },
+  {
+    "name": "swarm_kill",
+    "description": "Permanently kill a swarm member (or group prefix), cancelling any active task and optionally pruning its worktree.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Member name or sharded group prefix to permanently kill."
+        },
+        "prune_worktree": {
+          "type": "boolean",
+          "description": "When true, removes the member's worktree and branch."
+        },
+        "repo_path": {
+          "type": "string",
+          "description": "Repository path containing the swarm (defaults to cwd)."
+        },
+        "swarm_id": {
+          "type": "string",
+          "description": "Unique swarm identifier."
+        }
+      },
+      "required": [
+        "swarm_id",
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "swarm_model",
+    "description": "Switch the model (and optionally profile policy) for one member, a sharded group, or all active swarm members.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "description": "Target model identifier."
+        },
+        "name": {
+          "type": "string",
+          "description": "Member name, group prefix, or 'all' (defaults to all non-killed members)."
+        },
+        "profile_policy": {
+          "type": "string",
+          "description": "Optional profile policy update: auto, pool_round_robin, gateway, or pinned.",
+          "enum": [
+            "auto",
+            "pool_round_robin",
+            "gateway",
+            "pinned"
+          ]
+        },
+        "repo_path": {
+          "type": "string",
+          "description": "Repository path containing the swarm (defaults to cwd)."
+        },
+        "swarm_id": {
+          "type": "string",
+          "description": "Unique swarm identifier."
+        }
+      },
+      "required": [
+        "swarm_id",
+        "model"
+      ]
+    }
+  },
+  {
+    "name": "swarm_plan_update",
+    "description": "Validate and atomically update plan.json for a swarm (\u003c= 64 KiB).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "goal": {
+          "type": "object",
+          "description": "Overall objective displayed in the swarm overview.",
+          "properties": {
+            "line": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          }
+        },
+        "repo_path": {
+          "type": "string",
+          "description": "Repository path containing the swarm (defaults to cwd)."
+        },
+        "swarm_id": {
+          "type": "string",
+          "description": "Unique swarm identifier."
+        },
+        "tasks": {
+          "type": "object",
+          "description": "Map of task key to concise description."
+        },
+        "threads": {
+          "type": "array",
+          "description": "Optional workstream groupings referencing keys in tasks.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "goal": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "tasks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "swarm_id",
+        "goal",
+        "tasks"
+      ]
+    }
+  },
+  {
+    "name": "swarm_post",
+    "description": "Post a message to a swarm board channel and resolve @mention / @all / @#channel wake targets.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "Sender member name (defaults to coordinator)."
+        },
+        "channel": {
+          "type": "string",
+          "description": "Target channel (defaults to main)."
+        },
+        "repo_path": {
+          "type": "string",
+          "description": "Repository path containing the swarm (defaults to cwd)."
+        },
+        "swarm_id": {
+          "type": "string",
+          "description": "Unique swarm identifier."
+        },
+        "text": {
+          "type": "string",
+          "description": "Message body (supports @name, @all, @#channel mentions)."
+        }
+      },
+      "required": [
+        "swarm_id",
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "swarm_read",
+    "description": "Read messages from a swarm board with optional sequence cursors, channel/viewer filters, and roster snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "before": {
+          "type": "integer",
+          "description": "Return only messages with seq strictly less than this value."
+        },
+        "channel": {
+          "type": "string",
+          "description": "Filter messages by channel name."
+        },
+        "include_status": {
+          "type": "boolean",
+          "description": "When true, includes the current member roster snapshot."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of messages to return."
+        },
+        "repo_path": {
+          "type": "string",
+          "description": "Repository path containing the swarm (defaults to cwd)."
+        },
+        "since": {
+          "type": "integer",
+          "description": "Return only messages with seq strictly greater than this value."
+        },
+        "swarm_id": {
+          "type": "string",
+          "description": "Unique swarm identifier."
+        },
+        "viewer": {
+          "type": "string",
+          "description": "Filter visibility as seen by this member name."
+        }
+      },
+      "required": [
+        "swarm_id"
+      ]
+    }
+  },
+  {
+    "name": "swarm_status",
+    "description": "Return swarm roster, head sequence, channels, active profiles, and stalled workers.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "repo_path": {
+          "type": "string",
+          "description": "Repository path containing the swarm (defaults to cwd)."
+        },
+        "swarm_id": {
+          "type": "string",
+          "description": "Unique swarm identifier."
+        }
+      },
+      "required": [
+        "swarm_id"
+      ]
+    }
+  },
+  {
+    "name": "swarm_wait",
+    "description": "Block server-side until new swarm board messages arrive after since (or timeout), consuming zero LLM tokens.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "member": {
+          "type": "string",
+          "description": "Optional member name whose visibility and mentions govern wakeup."
+        },
+        "mentions_only": {
+          "type": "boolean",
+          "description": "When true, wake only on @member, @all, or subscribed @#channel mentions."
+        },
+        "repo_path": {
+          "type": "string",
+          "description": "Repository path containing the swarm (defaults to cwd)."
+        },
+        "since": {
+          "type": "integer",
+          "description": "Wait for new messages with seq strictly greater than this cursor."
+        },
+        "swarm_id": {
+          "type": "string",
+          "description": "Unique swarm identifier."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "description": "Maximum seconds to wait (default 120, capped at 300)."
+        }
+      },
+      "required": [
+        "swarm_id",
+        "since"
+      ]
+    }
+  },
+  {
     "name": "task_diff",
     "description": "Inspect the Git diff generated by a dispatched task within its isolated worktree. Returns summary, changed files, hunks, or unified diff.",
     "inputSchema": {

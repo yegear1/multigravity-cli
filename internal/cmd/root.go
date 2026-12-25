@@ -102,6 +102,7 @@ func init() {
 	rootCmd.AddCommand(worktreeCmd)
 	rootCmd.AddCommand(newAgentCmd())
 	rootCmd.AddCommand(newDispatchCmd())
+	rootCmd.AddCommand(newSwarmCmd())
 	rootCmd.AddCommand(workspaceCmd)
 	rootCmd.AddCommand(newHeadlessCmd())
 	rootCmd.AddCommand(newExecCmd())

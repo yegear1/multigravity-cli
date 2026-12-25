@@ -7,12 +7,12 @@
 
 ## Active Task
 
-### [03.3] Swarm REST/SSE Routes, MCP Tools & CLI Subcommands — Phase 3
+### [03.4] Desktop Swarm View (Overview, Board, Members, Failover History, Apply) — Phase 4
 - Status: READY FOR PLANNING
 - Priority: P1
 - Spec: `docs/adr/decisions.md` (`[Spec 06.1]`)
-- Scope: `internal/server/routes_swarm.go`, `internal/mcp/tools_swarm.go`, `internal/cmd/swarm.go` (+ tests and minimal route/tool registration).
-- Description: Expose dual-prefix REST/SSE endpoints (`/api/v1/swarms*`, `/api/swarms*`, `GET /events`), MCP `2024-11-05` `swarm_*` tools, and `multigravity swarm` CLI subcommands backed by `internal/swarm`.
+- Scope: `desktop/` (SvelteKit + Tauri UI subscribing to `/api/v1/swarms*` and SSE `/events`).
+- Description: Add Swarm view displaying Overview (`plan.json`), Board feed (`#seq` citations, channel filters), Members roster (active account + failover history badge e.g. `dev-a -> 429 -> dev-b`), and worktree diff/apply actions.
 
 ---
 
@@ -20,7 +20,8 @@
 
 | Task | Title | Commit(s) | Date |
 |---|---|---|---|
-| [03.2] | Swarm Scheduler, Account-Free Failover, Prompt Synthesizer & Stall Detector — Phase 2 | pending | 2026-12-25 |
+| [03.3] | Swarm REST/SSE Routes, MCP Tools & CLI Subcommands — Phase 3 | pending | 2026-12-25 |
+| [03.2] | Swarm Scheduler, Account-Free Failover, Prompt Synthesizer & Stall Detector — Phase 2 | 15f500d | 2026-12-25 |
 | [03.1] | Account-Agnostic Swarm Core Package (`internal/swarm`) — Phase 1 | c5ddae6 | 2026-12-25 |
 | [02.3] | Per-Profile Toolbelt Toggles, JSONC Catalog Parser, Sharing Fixes & Desktop Panel | uncommitted | 2026-12-25 |
 | [02.2] | Add Cross-Platform `multigravity-e2e` Skill with Blind Vault & Dev-Logs Ring-Buffer Integration | — | 2026-12-25 |
@@ -37,7 +38,7 @@
 
 > Tag pre-approved tasks having strictly disjoint file scopes with `[PARALLEL: Wx]` and `Paths: ...` for concurrent `task-queue` execution.
 
-- [ ] **[03.4]** Desktop Swarm View (Overview, Board, Members, Failover History, Apply) — Phase 4 (`desktop/`)
+- [ ] *(Queue empty — awaiting next planning cycle)*
 
 ---
 

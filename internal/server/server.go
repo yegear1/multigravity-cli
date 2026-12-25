@@ -16,6 +16,7 @@ import (
 	"github.com/ye-dev/multigravity-cli/internal/mcp"
 	"github.com/ye-dev/multigravity-cli/internal/profile"
 	"github.com/ye-dev/multigravity-cli/internal/quota"
+	"github.com/ye-dev/multigravity-cli/internal/swarm"
 )
 
 // Config defines the configuration parameters for the HTTP server
@@ -70,6 +71,9 @@ type Server struct {
 
 	hubMu sync.Mutex
 	hubs  map[string]*hubProcess
+
+	swarmMu         sync.Mutex
+	swarmSchedulers map[string]*swarm.Scheduler
 }
 
 // NewServer creates a new HTTP server instance with configured routes

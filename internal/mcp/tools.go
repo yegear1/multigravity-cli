@@ -882,6 +882,8 @@ func RegisterDefaultTools(s *Server) {
 		}
 		return toJSONText(res)
 	})
+
+	registerSwarmTools(s)
 }
 
 // NewDefaultServer creates an MCP Server with all native tools registered
