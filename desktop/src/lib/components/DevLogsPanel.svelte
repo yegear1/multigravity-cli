@@ -74,14 +74,14 @@
 
 <aside
 	aria-label="Logs de diagnóstico"
-	class="flex w-96 shrink-0 flex-col border-l border-border bg-card h-full min-h-0"
+	class="flex w-80 xl:w-96 max-w-full shrink-0 flex-col border-l border-border bg-card h-full min-h-0"
 >
 	<div class="flex items-center justify-between border-b border-border px-3 py-2 gap-2">
-		<div class="flex items-center gap-2 text-xs font-semibold text-foreground">
-			<ScrollText class="size-4" aria-hidden="true" />
-			<span>Logs &amp; Erros</span>
+		<div class="flex min-w-0 items-center gap-2 text-xs font-semibold text-foreground">
+			<ScrollText class="size-4 shrink-0" aria-hidden="true" />
+			<span class="truncate">Logs &amp; Erros</span>
 		</div>
-		<div class="flex items-center gap-1">
+		<div class="flex shrink-0 items-center gap-1">
 			<label class="flex items-center gap-1 text-xs text-muted-foreground cursor-pointer pr-1">
 				<input type="checkbox" bind:checked={includeCrash} class="accent-primary" />
 				<span>Crash</span>
@@ -203,8 +203,8 @@
 					Crash anterior ({data.previous_crash.file} · {data.previous_crash.lines} linhas)
 				</summary>
 				<pre
-					class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-foreground"
-				>{data.previous_crash.content}</pre>
+					class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-foreground">{data
+						.previous_crash.content}</pre>
 			</details>
 		{/if}
 	</div>

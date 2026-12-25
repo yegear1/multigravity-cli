@@ -25,7 +25,7 @@ All commands, flags, and REST endpoints below are verified against `yegear1/mult
 | :--- | :--- | :--- | :--- |
 | A2.1 | Doctor JSON | `$MG doctor --json` | Valid JSON on stdout |
 | A2.2 | Catalog redaction | `$MG catalog --json` | Valid JSON; no raw secret env values, headers, or URL query creds exposed |
-| A2.3 | IDE log redaction | Seed synthetic `<run_dir>/profiles/e2e-a/User/logs/main.log` (or canonical `<user-data-dir>/logs/main.log`) with dummy `--csrf_token=DUMMY123 --host_bridge_token=DUMMY456`; run `$MG logs e2e-a --json` | Output contains `[redacted]` and does **not** contain `DUMMY123` or `DUMMY456` |
+| A2.3 | IDE log redaction | Seed synthetic canonical `main.log` (`<run_dir>/profiles/e2e-a/.config/Antigravity/logs/main.log` on Linux; `<run_dir>\profiles\e2e-a\AppData\Roaming\Antigravity\logs\main.log` on Windows) with dummy `--csrf_token=DUMMY123 --host_bridge_token=DUMMY456`; run `$MG logs e2e-a --json` | Output contains `[redacted]` and does **not** contain `DUMMY123` or `DUMMY456` |
 | A2.4 | Snapshot lifecycle | `$MG snapshot create e2e-a` -> `$MG snapshot list e2e-a --json` -> `$MG snapshot rollback e2e-a <id>` -> `$MG snapshot delete e2e-a <id>` | Exit `0`; snapshot excludes auth tokens |
 | A2.5 | Unauthenticated quota state | `$MG quota e2e-a --json` | Never reports `remaining_fraction: 1` without live LS telemetry (`quota_known: false`, `0`) |
 

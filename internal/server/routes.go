@@ -160,7 +160,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if r.Method == http.MethodGet && r.URL.Path == "/health" {
+		if r.Method == http.MethodGet && (r.URL.Path == "/health" || r.URL.Path == "/api/health" || r.URL.Path == "/api/v1/health") {
 			next.ServeHTTP(w, r)
 			return
 		}

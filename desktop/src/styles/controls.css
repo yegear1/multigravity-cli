@@ -25,24 +25,36 @@ input[type="checkbox"]:disabled { background: var(--hover); box-shadow: inset 0 
   input[type="checkbox"]:not(:checked):not(:indeterminate):not(:disabled):hover { box-shadow: inset 0 0 0 1.5px var(--muted); }
 }
 
-/* Switch (native checkbox with role="switch") */
-input[type="checkbox"].switch {
-  position: relative; display: block; width: 34px; height: 20px; border-radius: var(--radius-pill); background: var(--switch-off);
-  box-shadow: inset 0 0 0 var(--border-width) var(--line-strong);
+/* Switch (native checkbox or bits-ui button with role="switch") */
+input[type="checkbox"].switch,
+button[role="switch"].switch {
+  position: relative; display: inline-block; flex: none; width: 34px; height: 20px; padding: 0; margin: 0; border: 0;
+  border-radius: var(--radius-pill); background: var(--switch-off);
+  box-shadow: inset 0 0 0 var(--border-width) var(--line-strong); cursor: pointer;
   transition: background-color var(--duration-fast) var(--ease-out);
 }
-input[type="checkbox"].switch::before {
+input[type="checkbox"].switch::before,
+button[role="switch"].switch::before {
   position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--switch-thumb);
-  box-shadow: 0 1px 2px oklch(0 0 0 / 0.25); mask: none; opacity: 1; scale: 1;
+  box-shadow: 0 1px 2px oklch(0 0 0 / 0.25); content: ""; mask: none; opacity: 1; scale: 1; pointer-events: none;
   transition: translate var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
 }
-input[type="checkbox"].switch:checked { background: var(--accent); box-shadow: none; }
-input[type="checkbox"].switch:checked::before { translate: 14px 0; background: var(--accent-ink); }
-input[type="checkbox"].switch:active:not(:disabled) { scale: none; }
-input[type="checkbox"].switch:focus-visible { outline-offset: 3px; }
-input[type="checkbox"].switch:disabled { background: var(--switch-off); opacity: 0.5; }
+input[type="checkbox"].switch:checked,
+button[role="switch"].switch[data-state="checked"],
+button[role="switch"].switch[aria-checked="true"] { background: var(--accent); box-shadow: none; }
+input[type="checkbox"].switch:checked::before,
+button[role="switch"].switch[data-state="checked"]::before,
+button[role="switch"].switch[aria-checked="true"]::before { translate: 14px 0; background: var(--accent-ink); }
+input[type="checkbox"].switch:active:not(:disabled),
+button[role="switch"].switch:active:not(:disabled):not([data-disabled]) { scale: none; }
+input[type="checkbox"].switch:focus-visible,
+button[role="switch"].switch:focus-visible { outline: var(--focus-ring-width) solid var(--focus); outline-offset: 3px; }
+input[type="checkbox"].switch:disabled,
+button[role="switch"].switch:disabled,
+button[role="switch"].switch[data-disabled] { background: var(--switch-off); opacity: 0.5; cursor: default; }
 @media (hover: hover) and (pointer: fine) {
-  input[type="checkbox"].switch:not(:checked):not(:disabled):hover { box-shadow: inset 0 0 0 var(--border-width) var(--muted); }
+  input[type="checkbox"].switch:not(:checked):not(:disabled):hover,
+  button[role="switch"].switch:not([data-state="checked"]):not([aria-checked="true"]):not(:disabled):not([data-disabled]):hover { box-shadow: inset 0 0 0 var(--border-width) var(--muted); }
 }
 
 /* Radio buttons */
@@ -444,6 +456,12 @@ progress::-moz-progress-bar { border-radius: var(--radius-pill); background: var
   input[type="checkbox"]::before, input[type="radio"]::before { display: none; }
   input[type="checkbox"].switch { appearance: auto; width: auto; height: auto; }
   input[type="checkbox"].switch::before { display: none; }
+  button[role="switch"].switch { background: Canvas; outline: 1px solid ButtonText; outline-offset: 0; box-shadow: none; }
+  button[role="switch"].switch::before { background: ButtonText; box-shadow: none; }
+  button[role="switch"].switch[data-state="checked"],
+  button[role="switch"].switch[aria-checked="true"] { background: Highlight; outline-color: Highlight; }
+  button[role="switch"].switch[data-state="checked"]::before,
+  button[role="switch"].switch[aria-checked="true"]::before { background: HighlightText; }
   button, select, textarea, input[type="color"], input[type="file"]::file-selector-button, input:is([type="text"], [type="search"], [type="url"], [type="password"], [type="email"], [type="tel"], [type="number"], [type="date"], [type="datetime-local"], [type="time"], [type="month"], [type="week"]) { outline: 1px solid ButtonText; outline-offset: -1px; }
   :focus-visible,
   input:is([type="text"], [type="search"], [type="url"], [type="password"], [type="email"], [type="tel"], [type="number"], [type="date"], [type="datetime-local"], [type="time"], [type="month"], [type="week"], :not([type])):focus,
@@ -454,6 +472,7 @@ progress::-moz-progress-bar { border-radius: var(--radius-pill); background: var
 @media (prefers-reduced-motion: reduce) {
   input[type="checkbox"], input[type="checkbox"]::before,
   input[type="checkbox"].switch, input[type="checkbox"].switch::before,
+  button[role="switch"].switch, button[role="switch"].switch::before,
   input[type="radio"], input[type="radio"]::before,
   input[type="range"]::-webkit-slider-thumb, input[type="range"]::-moz-range-thumb,
   input[type="file"]::file-selector-button,

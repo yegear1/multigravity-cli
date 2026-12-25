@@ -54,9 +54,9 @@
 	}: Props = $props();
 </script>
 
-<div class="h-full overflow-y-auto p-5 space-y-6">
+<div class="@container h-full overflow-y-auto p-4 @sm:p-5 space-y-6 min-w-0">
 	<div class="flex flex-wrap items-center justify-between gap-3">
-		<div>
+		<div class="min-w-0">
 			<h1 class="text-lg font-semibold text-foreground tracking-tight">Painel de Comando</h1>
 			<p class="text-xs text-muted-foreground">
 				Controle as instâncias do Google Antigravity na tela e terminais <span class="font-mono"
@@ -84,21 +84,23 @@
 		</div>
 	</div>
 
-	<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-		<div class="rounded-lg border border-border bg-card p-4 space-y-1">
-			<div class="flex items-center justify-between text-xs text-muted-foreground">
-				<span>Contas ativas</span>
-				<Users class="size-4" aria-hidden="true" />
+	<div class="grid grid-cols-1 @sm:grid-cols-2 @2xl:grid-cols-4 gap-3">
+		<div class="min-w-0 rounded-lg border border-border bg-card p-4 space-y-1">
+			<div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+				<span class="min-w-0 truncate">Contas ativas</span>
+				<Users class="size-4 shrink-0" aria-hidden="true" />
 			</div>
 			<div class="text-2xl font-semibold font-mono tabular-nums text-foreground">
 				{activeProfileCount}/{profiles.length}
 			</div>
 		</div>
-		<div class="rounded-lg border border-border bg-card p-4 space-y-1">
-			<div class="flex items-center justify-between text-xs text-muted-foreground">
-				<span>Aguardando atenção</span>
+		<div class="min-w-0 rounded-lg border border-border bg-card p-4 space-y-1">
+			<div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+				<span class="min-w-0 truncate">Aguardando atenção</span>
 				<ShieldAlert
-					class="size-4 {attentionCount > 0 ? 'text-status-blocked' : 'text-muted-foreground'}"
+					class="size-4 shrink-0 {attentionCount > 0
+						? 'text-status-blocked'
+						: 'text-muted-foreground'}"
 					aria-hidden="true"
 				/>
 			</div>
@@ -110,19 +112,19 @@
 				{attentionCount}
 			</div>
 		</div>
-		<div class="rounded-lg border border-border bg-card p-4 space-y-1">
-			<div class="flex items-center justify-between text-xs text-muted-foreground">
-				<span>Cota média do pool</span>
-				<Gauge class="size-4" aria-hidden="true" />
+		<div class="min-w-0 rounded-lg border border-border bg-card p-4 space-y-1">
+			<div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+				<span class="min-w-0 truncate">Cota média do pool</span>
+				<Gauge class="size-4 shrink-0" aria-hidden="true" />
 			</div>
 			<div class="text-2xl font-semibold font-mono tabular-nums text-foreground">
 				{formatPct(poolQuotaAvg)}
 			</div>
 		</div>
-		<div class="rounded-lg border border-border bg-card p-4 space-y-1">
-			<div class="flex items-center justify-between text-xs text-muted-foreground">
-				<span>RAM total (agy)</span>
-				<Cpu class="size-4" aria-hidden="true" />
+		<div class="min-w-0 rounded-lg border border-border bg-card p-4 space-y-1">
+			<div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+				<span class="min-w-0 truncate">RAM total (agy)</span>
+				<Cpu class="size-4 shrink-0" aria-hidden="true" />
 			</div>
 			<div class="text-2xl font-semibold font-mono tabular-nums text-foreground">
 				{formatRam(totalRamMb)}
@@ -144,9 +146,9 @@
 				</p>
 			</div>
 		{:else}
-			<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+			<div class="grid grid-cols-1 @lg:grid-cols-2 @3xl:grid-cols-3 gap-3">
 				{#each sessions as session (session.id)}
-					<div class="rounded-lg border border-border bg-card p-4 space-y-3">
+					<div class="min-w-0 rounded-lg border border-border bg-card p-4 space-y-3">
 						<div class="min-w-0 space-y-1">
 							<StatusDot state={resolveSessionAttention(session, quotaMap)} showLabel />
 							<div class="truncate text-sm font-semibold text-foreground">
@@ -157,21 +159,21 @@
 							</div>
 						</div>
 						<QuotaBar label="5h" pct={quotaMap.get(session.profile)?.fiveHourPct ?? null} />
-						<div class="flex items-center gap-2">
+						<div class="flex flex-wrap items-center gap-2">
 							<button
 								type="button"
 								onclick={() => onfocussession(session.id)}
-								class="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-border bg-surface-raised px-2 py-1 text-xs font-medium text-foreground hover:bg-hover tactile-press"
+								class="inline-flex flex-1 min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-md border border-border bg-surface-raised px-2 py-1 text-xs font-medium text-foreground hover:bg-hover tactile-press"
 							>
-								<Maximize2 class="size-3" aria-hidden="true" />
+								<Maximize2 class="size-3 shrink-0" aria-hidden="true" />
 								<span>Focar</span>
 							</button>
 							<button
 								type="button"
 								onclick={() => onfailover(session.id)}
-								class="inline-flex items-center justify-center gap-1 rounded-md border border-border bg-surface-raised px-2 py-1 text-xs font-medium text-foreground hover:bg-hover tactile-press"
+								class="inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md border border-border bg-surface-raised px-2 py-1 text-xs font-medium text-foreground hover:bg-hover tactile-press"
 							>
-								<ArrowLeftRight class="size-3" aria-hidden="true" />
+								<ArrowLeftRight class="size-3 shrink-0" aria-hidden="true" />
 								<span>Trocar</span>
 							</button>
 						</div>
@@ -185,9 +187,9 @@
 		<h2 class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
 			Contas no Pool ({profiles.length})
 		</h2>
-		<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+		<div class="grid grid-cols-1 @lg:grid-cols-2 @3xl:grid-cols-3 gap-3">
 			{#each profiles as profile (profile.name)}
-				<div class="rounded-lg border border-border bg-card p-4 space-y-3">
+				<div class="min-w-0 rounded-lg border border-border bg-card p-4 space-y-3">
 					<div class="min-w-0">
 						<div class="truncate text-sm font-semibold text-foreground">{profile.name}</div>
 						<div class="text-xs text-muted-foreground truncate">
@@ -198,25 +200,25 @@
 						<QuotaBar label="5h" pct={quotaMap.get(profile.name)?.fiveHourPct ?? null} />
 						<QuotaBar label="7d" pct={quotaMap.get(profile.name)?.weeklyPct ?? null} />
 					</div>
-					<div class="flex items-center gap-2">
+					<div class="flex flex-wrap items-center gap-2">
 						<button
 							type="button"
 							onclick={() => onopenhub?.(profile.name)}
 							disabled={Boolean(hubLoading[profile.name])}
-							class="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-primary px-2 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50 tactile-press"
+							class="inline-flex flex-1 min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-md bg-primary px-2 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50 tactile-press"
 						>
 							{#if hubLoading[profile.name]}
-								<LoaderCircle class="size-3 animate-spin" aria-hidden="true" />
+								<LoaderCircle class="size-3 shrink-0 animate-spin" aria-hidden="true" />
 								<span>Abrindo…</span>
 							{:else}
-								<Sparkles class="size-3" aria-hidden="true" />
+								<Sparkles class="size-3 shrink-0" aria-hidden="true" />
 								<span>Abrir na tela</span>
 							{/if}
 						</button>
 						<button
 							type="button"
 							onclick={() => onlaunchide(profile.name)}
-							class="rounded-md border border-border bg-surface-raised px-2 py-1 text-xs font-medium text-foreground hover:bg-hover tactile-press shrink-0"
+							class="rounded-md border border-border bg-surface-raised px-2 py-1 text-xs font-medium text-foreground hover:bg-hover tactile-press shrink-0 whitespace-nowrap"
 						>
 							IDE
 						</button>

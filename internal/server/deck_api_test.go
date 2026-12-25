@@ -95,12 +95,24 @@ func TestAuthAndOriginMiddleware(t *testing.T) {
 	const token = "deck-secret-token-123"
 	srv, _ := setupDeckTestServer(t, token)
 
-	// 1. /health stays open without token
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
-	rec := httptest.NewRecorder()
+	// 1. /health, /api/health, and /api/v1/health stay open without token on GET
+	var req *http.Request
+	var rec *httptest.ResponseRecorder
+	for _, healthPath := range []string{"/health", "/api/health", "/api/v1/health"} {
+		req = httptest.NewRequest(http.MethodGet, healthPath, nil)
+		rec = httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected %s 200 without token, got %d", healthPath, rec.Code)
+		}
+	}
+
+	// Non-GET health request without token stays rejected
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/health", nil)
+	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected /health 200 without token, got %d", rec.Code)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected POST /api/v1/health 401 without token, got %d", rec.Code)
 	}
 
 	// 2. OPTIONS preflight stays open without token and reflects allowed local origin

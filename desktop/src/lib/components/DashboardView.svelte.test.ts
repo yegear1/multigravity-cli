@@ -74,6 +74,13 @@ describe('DashboardView', () => {
 		expect(screen.getByText('512 MB')).toBeInTheDocument();
 		expect(screen.getByText('Instâncias Antigravity Abertas (1)')).toBeInTheDocument();
 
+		const root = screen
+			.getByRole('heading', { name: 'Painel de Comando' })
+			.closest('.\\@container');
+		expect(root).not.toBeNull();
+		expect(root?.querySelector('.\\@sm\\:grid-cols-2.\\@2xl\\:grid-cols-4')).not.toBeNull();
+		expect(root?.querySelector('.lg\\:grid-cols-4')).toBeNull();
+
 		const focusButtons = screen.getAllByRole('button', { name: 'Focar' });
 		await fireEvent.click(focusButtons[0]);
 		expect(onfocushub).toHaveBeenCalledWith('alpha');

@@ -67,8 +67,8 @@ cmd_init() {
   base_tmp="${base_tmp%/}"
   local run_dir="${base_tmp}/mg-e2e-${run_id}"
 
-  mkdir -p "${run_dir}/profiles" "${run_dir}/sandbox-repo" "${run_dir}/evidence"
-  chmod 700 "${run_dir}" "${run_dir}/profiles" "${run_dir}/evidence"
+  mkdir -p "${run_dir}/profiles" "${run_dir}/sandbox-repo" "${run_dir}/evidence" "${run_dir}/xdg-data" "${run_dir}/shortcuts"
+  chmod 700 "${run_dir}" "${run_dir}/profiles" "${run_dir}/evidence" "${run_dir}/xdg-data" "${run_dir}/shortcuts"
 
   # Initialize minimal disposable git repository for workspace/worktree/dispatch checks
   (
@@ -97,6 +97,8 @@ cmd_init() {
 RUN_ID=${run_id}
 RUN_DIR=${run_dir}
 MULTIGRAVITY_HOME=${run_dir}/profiles
+XDG_DATA_HOME=${run_dir}/xdg-data
+MULTIGRAVITY_TEST_SHORTCUTS_DIR=${run_dir}/shortcuts
 SANDBOX_REPO=${run_dir}/sandbox-repo
 EVIDENCE_DIR=${run_dir}/evidence
 MULTIGRAVITY_PORT=${port}
@@ -293,6 +295,22 @@ cmd_teardown() {
         kill -9 "${pid}" 2>/dev/null || true
       fi
     fi
+  fi
+
+  # Remove any stray host shortcuts created specifically for profiles in this sandbox
+  if [[ -d "${resolved_dir}/profiles" ]]; then
+    local sandbox_home="${resolved_dir}/profiles"
+    local prof_path prof_name launcher_file desktop_file
+    for prof_path in "${sandbox_home}"/*; do
+      [[ -d "${prof_path}" ]] || continue
+      prof_name="$(basename "${prof_path}")"
+      [[ "${prof_name}" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*$ ]] || continue
+      launcher_file="${HOME}/.local/share/multigravity/launchers/${prof_name}.sh"
+      desktop_file="${HOME}/.local/share/applications/multigravity-${prof_name}.desktop"
+      if [[ -f "${launcher_file}" ]] && grep -Fq "MULTIGRAVITY_HOME=\"${sandbox_home}\"" "${launcher_file}" 2>/dev/null; then
+        rm -f -- "${launcher_file}" "${desktop_file}"
+      fi
+    done
   fi
 
   rm -rf -- "${resolved_dir}"
