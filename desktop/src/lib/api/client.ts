@@ -1,4 +1,4 @@
-import { normalizeQuotaPayloads, normalizeSession } from '$lib/state/fleet';
+import { normalizeHub, normalizeQuotaPayloads, normalizeSession } from '$lib/state/fleet';
 import type {
 	AgentSession,
 	AuthProfileStatus,
@@ -10,7 +10,9 @@ import type {
 	HandoffInput,
 	HubInstance,
 	ProfileInfo,
+	ProfileStatsReport,
 	ProfileToolbelt,
+	QuotaHistoryFleetResponse,
 	QuotaServerPayload,
 	RouteCandidate,
 	ToolbeltItemKind,
@@ -123,15 +125,16 @@ export class ApiClient {
 	}
 
 	async listHubs(): Promise<HubInstance[]> {
-		const data = await this.request<HubInstance[] | null>('/api/v1/hubs');
-		return Array.isArray(data) ? data : [];
+		const data = await this.request<unknown[] | null>('/api/v1/hubs');
+		return Array.isArray(data) ? data.map((item) => normalizeHub(item)) : [];
 	}
 
 	async openProfileHub(name: string, cwd?: string): Promise<HubInstance> {
-		return this.request<HubInstance>(`/api/v1/profiles/${encodeURIComponent(name)}/hub`, {
+		const data = await this.request<unknown>(`/api/v1/profiles/${encodeURIComponent(name)}/hub`, {
 			method: 'POST',
 			body: JSON.stringify(cwd ? { cwd } : {})
 		});
+		return normalizeHub(data);
 	}
 
 	async stopProfileHub(name: string): Promise<{ profile: string; stopped: boolean }> {
@@ -174,6 +177,37 @@ export class ApiClient {
 			method: 'POST'
 		});
 		return normalizeQuotaPayloads(data);
+	}
+
+	async getQuotaHistory(
+		query: { since?: string; until?: string; source?: string; limit?: number } = {}
+	): Promise<QuotaHistoryFleetResponse> {
+		const params = new URLSearchParams();
+		if (query.since) params.set('since', query.since);
+		if (query.until) params.set('until', query.until);
+		if (query.source) params.set('source', query.source);
+		if (query.limit && query.limit > 0) params.set('limit', String(query.limit));
+		const qs = params.toString();
+		const data = await this.request<QuotaHistoryFleetResponse | null>(
+			`/api/v1/quota/history${qs ? `?${qs}` : ''}`
+		);
+		return {
+			profiles: Array.isArray(data?.profiles) ? data.profiles : [],
+			summary: data?.summary ?? {
+				samples: 0,
+				prompt_tokens: 0,
+				completion_tokens: 0,
+				total_tokens: 0
+			}
+		};
+	}
+
+	async getStats(): Promise<ProfileStatsReport> {
+		const data = await this.request<ProfileStatsReport | null>('/api/v1/stats');
+		return {
+			profiles: Array.isArray(data?.profiles) ? data.profiles : [],
+			total_size: typeof data?.total_size === 'string' ? data.total_size : ''
+		};
 	}
 
 	async getRouteCandidates(model = '', exclude: string[] = []): Promise<RouteCandidate[]> {

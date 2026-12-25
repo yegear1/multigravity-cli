@@ -91,6 +91,8 @@
 			attentionCount={fleet.attentionCounts.blocked + fleet.attentionCounts.quota_exhausted}
 			poolQuotaAvg={fleet.poolQuotaAvg}
 			totalRamMb={fleet.totalRamMb}
+			quotaHistory={fleet.quotaHistory}
+			statsReport={fleet.statsReport}
 			onnewsession={(cwd) => fleet.openNewSession(cwd)}
 			onfocussession={(id) => fleet.selectSession(id, true)}
 			onfailover={(id) => void fleet.openFailover(id)}

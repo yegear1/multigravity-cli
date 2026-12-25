@@ -12,12 +12,20 @@
 	import { openExternalUrl } from '$lib/api/runtime';
 	import { resolveHubAttention, resolveSessionAttention } from '$lib/state/fleet';
 	import { getFleet } from '$lib/state/fleet.svelte';
-	import { formatPct, formatRam, formatResetTimer, shortPath } from '$lib/utils/format';
+	import {
+		formatPct,
+		formatRam,
+		formatResetTimer,
+		formatTokens,
+		shortPath
+	} from '$lib/utils/format';
 
 	const fleet = getFleet();
 	const session = $derived(fleet.selectedSession);
 	const profile = $derived(fleet.selectedProfile);
 	const quota = $derived(profile ? fleet.quotaMap.get(profile.name) : undefined);
+	const profileStat = $derived(profile ? fleet.statsMap.get(profile.name) : undefined);
+	const profileHistory = $derived(profile ? fleet.historyMap.get(profile.name) : undefined);
 	const profileHub = $derived(profile ? fleet.hubMap.get(profile.name) : undefined);
 	const hubFocused = $derived(fleet.stageKind === 'hub' && Boolean(profileHub));
 </script>
@@ -77,6 +85,14 @@
 					<dt class="text-muted-foreground">PID</dt>
 					<dd class="font-mono tabular-nums text-foreground">{profileHub.pid || '—'}</dd>
 				</div>
+				<div class="flex justify-between gap-2">
+					<dt class="text-muted-foreground">RAM</dt>
+					<dd class="font-mono tabular-nums text-foreground">{formatRam(profileHub.ram_mb)}</dd>
+				</div>
+				<div class="flex justify-between gap-2">
+					<dt class="text-muted-foreground">CPU</dt>
+					<dd class="font-mono tabular-nums text-foreground">{formatPct(profileHub.cpu_pct)}</dd>
+				</div>
 				{#if profileHub.cwd}
 					<div class="space-y-1 pt-1 border-t border-border">
 						<dt class="text-muted-foreground">Diretório</dt>
@@ -113,6 +129,36 @@
 						{shortPath(session.cwd, 48)}
 					</dd>
 				</div>
+			</dl>
+		</section>
+	{/if}
+
+	{#if profileStat || (profileHistory && profileHistory.summary.samples > 0)}
+		<section class="rounded-md border border-border bg-card p-3 space-y-2 text-xs">
+			<div class="font-semibold text-foreground">Armazenamento &amp; Uso</div>
+			<dl class="space-y-2">
+				{#if profileStat}
+					<div class="flex justify-between gap-2">
+						<dt class="text-muted-foreground">Disco</dt>
+						<dd class="font-mono tabular-nums text-foreground">{profileStat.size || '—'}</dd>
+					</div>
+					<div class="flex justify-between gap-2">
+						<dt class="text-muted-foreground">Extensões</dt>
+						<dd class="font-mono tabular-nums text-foreground">{profileStat.extension_count}</dd>
+					</div>
+				{/if}
+				{#if profileHistory && profileHistory.summary.samples > 0}
+					<div class="flex justify-between gap-2">
+						<dt class="text-muted-foreground">Tokens (30d)</dt>
+						<dd class="font-mono tabular-nums text-foreground">
+							{formatTokens(profileHistory.summary.total_tokens)}
+						</dd>
+					</div>
+					<div class="flex justify-between gap-2">
+						<dt class="text-muted-foreground">Amostras</dt>
+						<dd class="font-mono tabular-nums text-foreground">{profileHistory.summary.samples}</dd>
+					</div>
+				{/if}
 			</dl>
 		</section>
 	{/if}

@@ -7,12 +7,15 @@ import {
 	countByAttention,
 	groupSessionsByProject,
 	needsFailoverBanner,
+	normalizeHub,
 	parseQuotaSummary,
 	rankFailoverCandidates,
 	resolveHubAttention,
 	resolveSessionAttention,
-	rollupAttention
+	rollupAttention,
+	totalHubRamMb
 } from '$lib/state/fleet';
+import { formatTokens } from '$lib/utils/format';
 import type {
 	AgentSession,
 	HubInstance,
@@ -264,5 +267,28 @@ describe('project grouping, away summary, and SSE updates', () => {
 		expect(resolveHubAttention(qMap.get('ok'))).toBe('done');
 		expect(resolveHubAttention(qMap.get('low'))).toBe('quota_exhausted');
 		expect(resolveHubAttention(qMap.get('empty'))).toBe('blocked');
+	});
+
+	it('normalizes hub memory/CPU metrics, sums hub RAM, and formats token counts', () => {
+		const rawHub = normalizeHub({
+			profile: 'work-pro',
+			url: 'http://127.0.0.1:4100',
+			embed_url: 'http://127.0.0.1:4101',
+			port: 4100,
+			embed_port: 4101,
+			pid: 4242,
+			started_at: '2026-12-24T12:00:00Z',
+			memory_bytes: 268435456,
+			cpu_percent: 14.2
+		});
+		expect(rawHub.ram_mb).toBe(256);
+		expect(rawHub.cpu_pct).toBe(14.2);
+		expect(totalHubRamMb([rawHub, { ...rawHub, profile: 'other', ram_mb: 128 }])).toBe(384);
+
+		expect(formatTokens(null)).toBe('—');
+		expect(formatTokens(0)).toBe('0');
+		expect(formatTokens(850)).toBe('850');
+		expect(formatTokens(12500)).toBe('12.5k');
+		expect(formatTokens(1500000)).toBe('1.5M');
 	});
 });

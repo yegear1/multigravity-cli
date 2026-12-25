@@ -5,7 +5,7 @@
 	import StatusDot from '$lib/components/StatusDot.svelte';
 	import { resolveHubAttention } from '$lib/state/fleet';
 	import type { HubInstance, ProfileQuotaSummary } from '$lib/types';
-	import { pathBasename } from '$lib/utils/format';
+	import { formatPct, formatRam, pathBasename } from '$lib/utils/format';
 
 	type Props = {
 		hubs: HubInstance[];
@@ -15,6 +15,13 @@
 	};
 
 	let { hubs, quotaMap, onfocushub, onfailoverhub }: Props = $props();
+
+	function hubMeta(hub: HubInstance): string {
+		const parts = [`:${hub.port}`, hub.cwd ? pathBasename(hub.cwd) : 'GUI embutida'];
+		if (hub.ram_mb && hub.ram_mb > 0) parts.push(formatRam(hub.ram_mb));
+		if (hub.cpu_pct && hub.cpu_pct > 0) parts.push(formatPct(hub.cpu_pct));
+		return parts.join(' · ');
+	}
 </script>
 
 {#if hubs.length > 0}
@@ -33,7 +40,7 @@
 							</span>
 						</div>
 						<div class="text-xs text-muted-foreground font-mono truncate tabular-nums">
-							:{hub.port} · {hub.cwd ? pathBasename(hub.cwd) : 'GUI embutida'}
+							{hubMeta(hub)}
 						</div>
 					</div>
 					<QuotaBar label="5h" pct={quotaMap.get(hub.profile)?.fiveHourPct ?? null} />

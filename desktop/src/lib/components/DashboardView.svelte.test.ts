@@ -33,7 +33,9 @@ describe('DashboardView', () => {
 						embed_port: 4101,
 						pid: 555,
 						cwd: '/repo/deck',
-						started_at: '2026-12-24T12:00:00Z'
+						started_at: '2026-12-24T12:00:00Z',
+						ram_mb: 256,
+						cpu_pct: 12
 					}
 				],
 				sessions: [
@@ -58,7 +60,35 @@ describe('DashboardView', () => {
 				activeProfileCount: 1,
 				attentionCount: 2,
 				poolQuotaAvg: 62,
-				totalRamMb: 512,
+				totalRamMb: 768,
+				quotaHistory: {
+					profiles: [
+						{
+							profile: 'alpha',
+							samples: [],
+							summary: {
+								samples: 5,
+								prompt_tokens: 9000,
+								completion_tokens: 3500,
+								total_tokens: 12500
+							}
+						}
+					],
+					summary: {
+						samples: 5,
+						prompt_tokens: 9000,
+						completion_tokens: 3500,
+						total_tokens: 12500
+					}
+				},
+				statsReport: {
+					profiles: [
+						{ name: '.multigravity', size: '4K', extension_count: 0 },
+						{ name: 'alpha', size: '800 MB', extension_count: 4 },
+						{ name: 'beta', size: '600 MB', extension_count: 2 }
+					],
+					total_size: '1.4 GB'
+				},
 				onnewsession,
 				onfocussession,
 				onfailover,
@@ -71,8 +101,16 @@ describe('DashboardView', () => {
 
 		expect(screen.getByText('1/2')).toBeInTheDocument();
 		expect(screen.getByText('62%')).toBeInTheDocument();
-		expect(screen.getByText('512 MB')).toBeInTheDocument();
+		expect(screen.getByText('768 MB')).toBeInTheDocument();
 		expect(screen.getByText('Instâncias Antigravity Abertas (1)')).toBeInTheDocument();
+		expect(screen.getByText(/:4100 · deck · 256 MB · 12%/)).toBeInTheDocument();
+		expect(screen.getByText('Uso & Armazenamento')).toBeInTheDocument();
+		expect(screen.getAllByText('12.5k')).toHaveLength(2);
+		expect(screen.getByText('9.0k in · 3.5k out')).toBeInTheDocument();
+		expect(screen.getByText('1.4 GB')).toBeInTheDocument();
+		expect(screen.getByText('800 MB')).toBeInTheDocument();
+		expect(screen.getByText('4 ext')).toBeInTheDocument();
+		expect(screen.queryByText('.multigravity')).not.toBeInTheDocument();
 
 		const root = screen
 			.getByRole('heading', { name: 'Painel de Comando' })

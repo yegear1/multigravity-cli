@@ -13,6 +13,9 @@ export interface HubInstance {
 	pid: number;
 	cwd?: string;
 	started_at: string;
+	memory_bytes?: number;
+	ram_mb?: number;
+	cpu_pct?: number;
 }
 
 export type FailoverMode = 'handoff' | 'warm_db';
@@ -337,4 +340,63 @@ export interface ProfileToolbelt {
 	errors: number;
 	warnings: number;
 	healthy: boolean;
+}
+
+export interface ProfileStat {
+	name: string;
+	size: string;
+	extension_count: number;
+}
+
+export interface ProfileStatsReport {
+	profiles: ProfileStat[];
+	total_size: string;
+}
+
+export interface QuotaHistoryBucketPoint {
+	bucket_id: string;
+	display_name?: string;
+	window_type?: string;
+	remaining_fraction: number;
+	reset_time?: string;
+}
+
+export interface QuotaHistoryTokenPoint {
+	model?: string;
+	prompt_tokens: number;
+	completion_tokens: number;
+	total_tokens: number;
+	estimated?: boolean;
+}
+
+export interface QuotaHistorySample {
+	timestamp: string;
+	profile: string;
+	source: string;
+	trace_id?: string;
+	task_id?: string;
+	cooldown_until?: string;
+	buckets?: QuotaHistoryBucketPoint[];
+	tokens?: QuotaHistoryTokenPoint;
+}
+
+export interface QuotaHistorySummary {
+	samples: number;
+	prompt_tokens: number;
+	completion_tokens: number;
+	total_tokens: number;
+	first_timestamp?: string;
+	last_timestamp?: string;
+	latest_buckets?: QuotaHistoryBucketPoint[];
+}
+
+export interface QuotaHistorySeries {
+	profile: string;
+	samples: QuotaHistorySample[];
+	summary: QuotaHistorySummary;
+}
+
+export interface QuotaHistoryFleetResponse {
+	profiles: QuotaHistorySeries[];
+	summary: QuotaHistorySummary;
 }

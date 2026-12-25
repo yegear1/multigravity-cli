@@ -23,6 +23,7 @@ import {
 	rankFailoverCandidates,
 	resolveSessionAttention,
 	rollupAttention,
+	totalHubRamMb,
 	totalSessionRamMb
 } from '$lib/state/fleet';
 import type {
@@ -35,6 +36,10 @@ import type {
 	FailoverMode,
 	HubInstance,
 	ProfileInfo,
+	ProfileStat,
+	ProfileStatsReport,
+	QuotaHistoryFleetResponse,
+	QuotaHistorySeries,
 	QuotaServerPayload,
 	RouteCandidate,
 	StageKind,
@@ -69,6 +74,8 @@ export class FleetState {
 	profiles = $state.raw<ProfileInfo[]>([]);
 	authStatuses = $state.raw<AuthProfileStatus[]>([]);
 	quotas = $state.raw<QuotaServerPayload[]>([]);
+	quotaHistory = $state.raw<QuotaHistoryFleetResponse | null>(null);
+	statsReport = $state.raw<ProfileStatsReport | null>(null);
 	sessions = $state.raw<AgentSession[]>([]);
 	hubs = $state.raw<HubInstance[]>([]);
 	hubLoading = $state<Record<string, boolean>>({});
@@ -107,6 +114,22 @@ export class FleetState {
 	private notifiedStates = new SvelteMap<string, AttentionState>();
 
 	quotaMap = $derived(buildQuotaMap(this.quotas));
+
+	statsMap = $derived.by(() => {
+		const map = new SvelteMap<string, ProfileStat>();
+		for (const item of this.statsReport?.profiles ?? []) {
+			map.set(item.name, item);
+		}
+		return map;
+	});
+
+	historyMap = $derived.by(() => {
+		const map = new SvelteMap<string, QuotaHistorySeries>();
+		for (const item of this.quotaHistory?.profiles ?? []) {
+			map.set(item.profile, item);
+		}
+		return map;
+	});
 
 	authMap = $derived.by(() => {
 		const map = new SvelteMap<string, AuthProfileStatus>();
@@ -160,7 +183,7 @@ export class FleetState {
 
 	poolQuotaAvg = $derived(averagePoolQuota(this.quotaMap.values()));
 
-	totalRamMb = $derived(totalSessionRamMb(this.activeSessions));
+	totalRamMb = $derived(totalSessionRamMb(this.activeSessions) + totalHubRamMb(this.hubs));
 
 	projectGroups = $derived(
 		groupSessionsByProject(this.sessions, this.worktrees, this.extraProjects, this.quotaMap)
@@ -267,20 +290,33 @@ export class FleetState {
 	}
 
 	async refreshAll(): Promise<void> {
-		const [profilesRes, authRes, quotaRes, sessionsRes, hubsRes, worktreesRes, decksRes] =
-			await Promise.allSettled([
-				this.api.listProfiles(),
-				this.api.getAuthStatus(),
-				this.api.getQuota(),
-				this.api.listSessions(),
-				this.api.listHubs(),
-				this.api.listWorktrees(),
-				this.api.listDecks()
-			]);
+		const [
+			profilesRes,
+			authRes,
+			quotaRes,
+			sessionsRes,
+			hubsRes,
+			worktreesRes,
+			decksRes,
+			historyRes,
+			statsRes
+		] = await Promise.allSettled([
+			this.api.listProfiles(),
+			this.api.getAuthStatus(),
+			this.api.getQuota(),
+			this.api.listSessions(),
+			this.api.listHubs(),
+			this.api.listWorktrees(),
+			this.api.listDecks(),
+			this.api.getQuotaHistory(),
+			this.api.getStats()
+		]);
 
 		if (profilesRes.status === 'fulfilled') this.profiles = profilesRes.value;
 		if (authRes.status === 'fulfilled') this.authStatuses = authRes.value;
 		if (quotaRes.status === 'fulfilled') this.quotas = quotaRes.value;
+		if (historyRes.status === 'fulfilled') this.quotaHistory = historyRes.value;
+		if (statsRes.status === 'fulfilled') this.statsReport = statsRes.value;
 		if (sessionsRes.status === 'fulfilled') {
 			this.sessions = sessionsRes.value;
 			if (!this.selectedSessionId && sessionsRes.value.length > 0) {
@@ -305,6 +341,10 @@ export class FleetState {
 			const refreshed = await this.api.refreshQuota();
 			if (refreshed.length > 0) this.quotas = refreshed;
 			else this.quotas = await this.api.getQuota();
+			void this.api
+				.getQuotaHistory()
+				.then((h) => (this.quotaHistory = h))
+				.catch(() => {});
 			toast.success('Cotas atualizadas');
 		} catch (err) {
 			this.notifyError('fleet:refreshQuota', 'Falha ao atualizar cotas', err);

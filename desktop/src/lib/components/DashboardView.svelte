@@ -9,10 +9,18 @@
 	import Terminal from '@lucide/svelte/icons/terminal';
 	import Users from '@lucide/svelte/icons/users';
 	import DashboardHubsSection from '$lib/components/DashboardHubsSection.svelte';
+	import DashboardUsageSection from '$lib/components/DashboardUsageSection.svelte';
 	import QuotaBar from '$lib/components/QuotaBar.svelte';
 	import StatusDot from '$lib/components/StatusDot.svelte';
 	import { resolveSessionAttention } from '$lib/state/fleet';
-	import type { AgentSession, HubInstance, ProfileInfo, ProfileQuotaSummary } from '$lib/types';
+	import type {
+		AgentSession,
+		HubInstance,
+		ProfileInfo,
+		ProfileQuotaSummary,
+		ProfileStatsReport,
+		QuotaHistoryFleetResponse
+	} from '$lib/types';
 	import { formatPct, formatRam, pathBasename } from '$lib/utils/format';
 
 	type Props = {
@@ -25,6 +33,8 @@
 		attentionCount: number;
 		poolQuotaAvg: number | null;
 		totalRamMb: number;
+		quotaHistory?: QuotaHistoryFleetResponse | null;
+		statsReport?: ProfileStatsReport | null;
 		onnewsession: (cwd?: string) => void;
 		onfocussession: (id: string) => void;
 		onfailover: (id: string) => void;
@@ -44,6 +54,8 @@
 		attentionCount,
 		poolQuotaAvg,
 		totalRamMb,
+		quotaHistory = null,
+		statsReport = null,
 		onnewsession,
 		onfocussession,
 		onfailover,
@@ -123,7 +135,7 @@
 		</div>
 		<div class="min-w-0 rounded-lg border border-border bg-card p-4 space-y-1">
 			<div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-				<span class="min-w-0 truncate">RAM total (agy)</span>
+				<span class="min-w-0 truncate">RAM total</span>
 				<Cpu class="size-4 shrink-0" aria-hidden="true" />
 			</div>
 			<div class="text-2xl font-semibold font-mono tabular-nums text-foreground">
@@ -227,4 +239,6 @@
 			{/each}
 		</div>
 	</section>
+
+	<DashboardUsageSection {quotaHistory} {statsReport} />
 </div>

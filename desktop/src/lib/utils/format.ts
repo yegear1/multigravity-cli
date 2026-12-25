@@ -9,6 +9,13 @@ export function formatRam(mb: number | null | undefined): string {
 	return `${Math.round(mb)} MB`;
 }
 
+export function formatTokens(count: number | null | undefined): string {
+	if (count === null || count === undefined || Number.isNaN(count) || count < 0) return '—';
+	if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
+	if (count >= 1_000) return `${(count / 1_000).toFixed(1)}k`;
+	return `${Math.round(count)}`;
+}
+
 export function pathBasename(input: string | undefined): string {
 	if (!input) return 'projeto';
 	const cleaned = input.replace(/[\\/]+$/, '');

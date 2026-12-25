@@ -37,6 +37,28 @@ export const PROJECT_TOKEN_COLORS = [
 	'var(--tag-pink)'
 ];
 
+export function normalizeHub(raw: unknown): HubInstance {
+	const h = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+	const memBytes = typeof h.memory_bytes === 'number' ? h.memory_bytes : undefined;
+	const ramMb =
+		typeof h.ram_mb === 'number'
+			? h.ram_mb
+			: memBytes !== undefined && memBytes > 0
+				? Math.round((memBytes / (1024 * 1024)) * 10) / 10
+				: undefined;
+	const cpuPct =
+		typeof h.cpu_pct === 'number'
+			? h.cpu_pct
+			: typeof h.cpu_percent === 'number'
+				? h.cpu_percent
+				: undefined;
+	return {
+		...(h as unknown as HubInstance),
+		ram_mb: ramMb,
+		cpu_pct: cpuPct
+	};
+}
+
 export function normalizeSession(raw: unknown): AgentSession {
 	const s = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
 	const memBytes = typeof s.memory_bytes === 'number' ? s.memory_bytes : undefined;
@@ -260,6 +282,14 @@ export function totalSessionRamMb(sessions: AgentSession[]): number {
 	return Math.round(total);
 }
 
+export function totalHubRamMb(hubs: HubInstance[]): number {
+	let total = 0;
+	for (const h of hubs) {
+		if (typeof h.ram_mb === 'number' && h.ram_mb > 0) total += h.ram_mb;
+	}
+	return Math.round(total);
+}
+
 export function rankFailoverCandidates(
 	profiles: ProfileInfo[],
 	quotaMap: Map<string, ProfileQuotaSummary>,
@@ -428,7 +458,7 @@ export function applySSEPayload(
 		return { profiles: data as ProfileInfo[] };
 	}
 	if (eventType === 'hubs' && Array.isArray(data)) {
-		return { hubs: data as HubInstance[] };
+		return { hubs: data.map((item) => normalizeHub(item)) };
 	}
 	if (eventType === 'quota') {
 		const normalized = normalizeQuotaPayloads(data);
@@ -463,7 +493,7 @@ export function applySSEPayload(
 			sessions: Array.isArray(obj.sessions)
 				? obj.sessions.map((item) => normalizeSession(item))
 				: undefined,
-			hubs: Array.isArray(obj.hubs) ? (obj.hubs as HubInstance[]) : undefined
+			hubs: Array.isArray(obj.hubs) ? obj.hubs.map((item) => normalizeHub(item)) : undefined
 		};
 	}
 	return {};

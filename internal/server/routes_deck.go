@@ -187,26 +187,31 @@ func scanHubOutput(r io.Reader, urlCh chan<- string, tail *hubOutputTail) {
 
 // HubInstance describes a running agy --hub process and its iframe-safe embed proxy.
 type HubInstance struct {
-	Profile   string    `json:"profile"`
-	URL       string    `json:"url"`
-	EmbedURL  string    `json:"embed_url"`
-	Port      int       `json:"port"`
-	EmbedPort int       `json:"embed_port"`
-	PID       int       `json:"pid"`
-	Cwd       string    `json:"cwd,omitempty"`
-	StartedAt time.Time `json:"started_at"`
+	Profile     string    `json:"profile"`
+	URL         string    `json:"url"`
+	EmbedURL    string    `json:"embed_url"`
+	Port        int       `json:"port"`
+	EmbedPort   int       `json:"embed_port"`
+	PID         int       `json:"pid"`
+	Cwd         string    `json:"cwd,omitempty"`
+	StartedAt   time.Time `json:"started_at"`
+	MemoryBytes uint64    `json:"memory_bytes,omitempty"`
+	CPUPercent  float64   `json:"cpu_percent,omitempty"`
 }
 
 func (p *hubProcess) toInstance() HubInstance {
+	mem, cpu := agent.ReadProcessMetrics(p.pid)
 	return HubInstance{
-		Profile:   p.profile,
-		URL:       p.url,
-		EmbedURL:  p.embedURL,
-		Port:      p.port,
-		EmbedPort: p.embedPort,
-		PID:       p.pid,
-		Cwd:       p.cwd,
-		StartedAt: p.startedAt,
+		Profile:     p.profile,
+		URL:         p.url,
+		EmbedURL:    p.embedURL,
+		Port:        p.port,
+		EmbedPort:   p.embedPort,
+		PID:         p.pid,
+		Cwd:         p.cwd,
+		StartedAt:   p.startedAt,
+		MemoryBytes: mem,
+		CPUPercent:  cpu,
 	}
 }
 
