@@ -2,7 +2,7 @@ import { getContext, setContext } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
 import { ApiClient } from '$lib/api/client';
-import { defaultDevLogReporter, installErrorBridge } from '$lib/dev-logs';
+import { defaultDevLogReporter, formatErrorReason, installErrorBridge } from '$lib/dev-logs';
 import {
 	getDaemonConfig,
 	openExternalUrl,
@@ -189,8 +189,7 @@ export class FleetState {
 		this.stopErrorBridge?.();
 		this.stopErrorBridge = installErrorBridge(defaultDevLogReporter);
 		if (this.daemon.error) {
-			defaultDevLogReporter.report('error', 'daemon', this.daemon.error);
-			toast.error('Daemon indisponível', { description: this.daemon.error });
+			this.notifyError('daemon', 'Daemon indisponível', this.daemon.error);
 		}
 
 		await this.refreshAll();
@@ -299,7 +298,7 @@ export class FleetState {
 			else this.quotas = await this.api.getQuota();
 			toast.success('Cotas atualizadas');
 		} catch (err) {
-			toast.error('Falha ao atualizar cotas', { description: String(err) });
+			this.notifyError('fleet:refreshQuota', 'Falha ao atualizar cotas', err);
 		} finally {
 			this.refreshingQuota = false;
 		}
@@ -396,7 +395,7 @@ export class FleetState {
 			this.newSessionOpen = false;
 			toast.success(`Sessão agy iniciada (${created.profile})`);
 		} catch (err) {
-			toast.error('Erro ao iniciar sessão', { description: String(err) });
+			this.notifyError('fleet:createSession', 'Erro ao iniciar sessão', err);
 		}
 	}
 
@@ -409,7 +408,7 @@ export class FleetState {
 			}
 			toast.success('Sessão encerrada');
 		} catch (err) {
-			toast.error('Erro ao encerrar sessão', { description: String(err) });
+			this.notifyError('fleet:closeSession', 'Erro ao encerrar sessão', err, { session_id: id });
 		}
 	}
 
@@ -473,7 +472,9 @@ export class FleetState {
 			this.failoverSessionId = null;
 			toast.success(`Sessão transferida para ${targetProfile}`);
 		} catch (err) {
-			toast.error('Falha na troca de conta', { description: String(err) });
+			this.notifyError('fleet:failover', 'Falha na troca de conta', err, {
+				target_profile: targetProfile
+			});
 		}
 	}
 
@@ -485,7 +486,7 @@ export class FleetState {
 			toast.success(`Perfil "${profile.name}" criado`);
 			if (loginNow) await this.startLogin(profile.name);
 		} catch (err) {
-			toast.error('Falha ao criar perfil', { description: String(err) });
+			this.notifyError('fleet:createProfile', 'Falha ao criar perfil', err, { profile: name });
 		}
 	}
 
@@ -500,7 +501,7 @@ export class FleetState {
 				toast.success(`Fluxo OAuth iniciado para ${profile}`);
 			}
 		} catch (err) {
-			toast.error('Falha ao iniciar login OAuth', { description: String(err) });
+			this.notifyError('fleet:startLogin', 'Falha ao iniciar login OAuth', err, { profile });
 		}
 	}
 
@@ -509,7 +510,7 @@ export class FleetState {
 			await this.api.launchProfile(profile);
 			toast.success(`Antigravity IDE aberto (${profile})`);
 		} catch (err) {
-			toast.error('Erro ao abrir IDE', { description: String(err) });
+			this.notifyError('fleet:launchIde', 'Erro ao abrir IDE', err, { profile });
 		}
 	}
 
@@ -520,9 +521,11 @@ export class FleetState {
 	): Promise<HubInstance | null> {
 		const target = profile || pickBestHealthyProfile(this.profiles, this.quotaMap);
 		if (!target) {
-			toast.error('Nenhuma conta disponível', {
-				description: 'Crie e autentique uma conta primeiro.'
-			});
+			this.notifyError(
+				'fleet:openAntigravityGui',
+				'Nenhuma conta disponível',
+				'Crie e autentique uma conta primeiro.'
+			);
 			return null;
 		}
 		const existing = this.hubs.find((h) => h.profile === target);
@@ -550,7 +553,9 @@ export class FleetState {
 			toast.success(`Antigravity aberto na tela (${hub.profile})`);
 			return hub;
 		} catch (err) {
-			toast.error('Erro ao abrir Antigravity', { description: String(err) });
+			this.notifyError('fleet:openAntigravityGui', 'Erro ao abrir Antigravity', err, {
+				profile: target
+			});
 			return null;
 		} finally {
 			const nextLoading = { ...this.hubLoading };
@@ -572,7 +577,7 @@ export class FleetState {
 			}
 			toast.success(`Instância Antigravity fechada (${profile})`);
 		} catch (err) {
-			toast.error('Erro ao fechar Antigravity', { description: String(err) });
+			this.notifyError('fleet:closeAntigravityGui', 'Erro ao fechar Antigravity', err, { profile });
 		}
 	}
 
@@ -599,7 +604,14 @@ export class FleetState {
 
 	async popoutHub(hub: HubInstance): Promise<void> {
 		const ok = await openPopoutHubWindow(hub.profile, `Antigravity — ${hub.profile}`);
-		if (!ok) toast.error('Não foi possível destacar janela do Antigravity');
+		if (!ok) {
+			this.notifyError(
+				'fleet:popoutHub',
+				'Não foi possível destacar janela do Antigravity',
+				undefined,
+				{ profile: hub.profile }
+			);
+		}
 	}
 
 	async popoutSession(session: AgentSession): Promise<void> {
@@ -607,7 +619,37 @@ export class FleetState {
 			session.id,
 			`${session.profile} — ${session.label || session.cwd}`
 		);
-		if (!ok) toast.error('Não foi possível abrir janela destacada');
+		if (!ok) {
+			this.notifyError(
+				'fleet:popoutSession',
+				'Não foi possível abrir janela destacada',
+				undefined,
+				{ session_id: session.id, profile: session.profile }
+			);
+		}
+	}
+
+	private notifyError(
+		target: string,
+		title: string,
+		err?: unknown,
+		extraFields?: Record<string, string>
+	): void {
+		const formatted = err !== undefined ? formatErrorReason(err) : undefined;
+		const fields: Record<string, string> = { ...formatted?.fields, ...extraFields };
+		const msg = formatted?.message ? `${title}: ${formatted.message}` : title;
+		defaultDevLogReporter.report(
+			'error',
+			target,
+			msg,
+			Object.keys(fields).length > 0 ? fields : undefined,
+			formatted?.traceId
+		);
+		if (err !== undefined) {
+			toast.error(title, { description: String(err) });
+		} else {
+			toast.error(title);
+		}
 	}
 
 	handleVisibilityChange(hidden: boolean): void {

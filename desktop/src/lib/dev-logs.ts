@@ -43,7 +43,7 @@ function extractCompactStack(stack: unknown): string | undefined {
 	return firstLines ? clip(firstLines, MAX_STACK_CHARS) : undefined;
 }
 
-function formatErrorReason(reason: unknown): {
+export function formatErrorReason(reason: unknown): {
 	message: string;
 	traceId?: string;
 	fields?: Record<string, string>;
@@ -54,7 +54,8 @@ function formatErrorReason(reason: unknown): {
 		const stack = extractCompactStack(reason.stack);
 		if (stack) fields.stack = stack;
 		const maybeTrace = (reason as { traceId?: unknown }).traceId;
-		const traceId = typeof maybeTrace === 'string' && maybeTrace.trim() ? maybeTrace.trim() : undefined;
+		const traceId =
+			typeof maybeTrace === 'string' && maybeTrace.trim() ? maybeTrace.trim() : undefined;
 		const maybeStatus = (reason as { status?: unknown }).status;
 		if (typeof maybeStatus === 'number') fields.status = String(maybeStatus);
 		return {
@@ -170,7 +171,8 @@ export class DevLogReporter {
 
 	private scheduleFlush(): void {
 		if (this.timer || this.flushing) return;
-		const backoffMultiplier = this.consecutiveFailures > 0 ? Math.min(4, 1 << this.consecutiveFailures) : 1;
+		const backoffMultiplier =
+			this.consecutiveFailures > 0 ? Math.min(4, 1 << this.consecutiveFailures) : 1;
 		this.timer = setTimeout(() => {
 			this.timer = null;
 			void this.flush();
