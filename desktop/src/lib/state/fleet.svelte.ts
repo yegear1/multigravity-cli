@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte';
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
 import { ApiClient } from '$lib/api/client';
 import { defaultDevLogReporter, formatErrorReason, installErrorBridge } from '$lib/dev-logs';
@@ -42,6 +42,7 @@ import type {
 	QuotaHistorySeries,
 	QuotaServerPayload,
 	RouteCandidate,
+	SSEEventPayload,
 	StageKind,
 	StageMode,
 	WorktreeInfo
@@ -93,6 +94,7 @@ export class FleetState {
 	sidecarOpen = $state(false);
 	logsOpen = $state(false);
 	toolbeltOpen = $state(false);
+	swarmOpen = $state(false);
 	inspectorOpen = $state(true);
 	ecoMode = $state(false);
 
@@ -112,6 +114,7 @@ export class FleetState {
 	private stopErrorBridge: (() => void) | null = null;
 	private lastActiveAt = Date.now();
 	private notifiedStates = new SvelteMap<string, AttentionState>();
+	private swarmListeners = new SvelteSet<(event: SSEEventPayload) => void>();
 
 	quotaMap = $derived(buildQuotaMap(this.quotas));
 
@@ -228,6 +231,14 @@ export class FleetState {
 		this.stopSse = null;
 		this.stopErrorBridge?.();
 		this.stopErrorBridge = null;
+		this.swarmListeners.clear();
+	}
+
+	onSwarmEvent(listener: (event: SSEEventPayload) => void): () => void {
+		this.swarmListeners.add(listener);
+		return () => {
+			this.swarmListeners.delete(listener);
+		};
 	}
 
 	private connectSse(): void {
@@ -269,6 +280,11 @@ export class FleetState {
 					const action = (evt.data as { action?: unknown }).action;
 					if (action === 'toolbelt' || action === 'sharing') {
 						this.toolbeltVersion += 1;
+					}
+				}
+				if (evt.type.startsWith('swarm_')) {
+					for (const listener of this.swarmListeners) {
+						listener(evt);
 					}
 				}
 			}
@@ -363,6 +379,7 @@ export class FleetState {
 	}
 
 	setStageMode(mode: StageMode): void {
+		this.swarmOpen = false;
 		this.stageMode = mode;
 	}
 
@@ -371,6 +388,7 @@ export class FleetState {
 	}
 
 	selectHub(profile: string, focus = false): void {
+		this.swarmOpen = false;
 		this.activeHubProfile = profile;
 		this.selectedProfileName = profile;
 		this.stageKind = 'hub';
@@ -386,6 +404,7 @@ export class FleetState {
 	}
 
 	selectSession(id: string, focus = false): void {
+		this.swarmOpen = false;
 		this.selectedSessionId = id;
 		this.stageKind = 'terminal';
 		const session = this.sessions.find((s) => s.id === id);

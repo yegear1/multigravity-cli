@@ -6,6 +6,7 @@
 	import Sidebar from '$lib/components/Sidebar.svelte';
 	import StageViewport from '$lib/components/StageViewport.svelte';
 	import StatusBar from '$lib/components/StatusBar.svelte';
+	import SwarmView from '$lib/components/SwarmView.svelte';
 	import TitleBar from '$lib/components/TitleBar.svelte';
 	import ToolbeltPanel from '$lib/components/ToolbeltPanel.svelte';
 	import FailoverDialog from '$lib/components/dialogs/FailoverDialog.svelte';
@@ -75,7 +76,11 @@
 			<Sidebar />
 		{/if}
 
-		<StageViewport {popoutSessionId} {popoutHubProfile} />
+		{#if !isPopout && fleet.swarmOpen}
+			<SwarmView />
+		{:else}
+			<StageViewport {popoutSessionId} {popoutHubProfile} />
+		{/if}
 
 		{#if !isPopout && fleet.sidecarOpen}
 			<SidecarPanel />

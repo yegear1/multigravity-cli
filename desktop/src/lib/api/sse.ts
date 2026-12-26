@@ -9,7 +9,12 @@ const EVENT_TYPES: SSEEventPayload['type'][] = [
 	'hubs',
 	'auth',
 	'action',
-	'ping'
+	'ping',
+	'swarm_board_post',
+	'swarm_member_state',
+	'swarm_failover',
+	'swarm_plan_updated',
+	'swarm_completed'
 ];
 
 export interface EventStreamHandlers {

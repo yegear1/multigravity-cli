@@ -196,7 +196,20 @@ export interface DeckLayout {
 
 export interface SSEEventPayload {
 	type:
-		'init' | 'profiles' | 'quota' | 'alerts' | 'agent_state' | 'hubs' | 'auth' | 'action' | 'ping';
+		| 'init'
+		| 'profiles'
+		| 'quota'
+		| 'alerts'
+		| 'agent_state'
+		| 'hubs'
+		| 'auth'
+		| 'action'
+		| 'ping'
+		| 'swarm_board_post'
+		| 'swarm_member_state'
+		| 'swarm_failover'
+		| 'swarm_plan_updated'
+		| 'swarm_completed';
 	data: unknown;
 }
 
@@ -399,4 +412,337 @@ export interface QuotaHistorySeries {
 export interface QuotaHistoryFleetResponse {
 	profiles: QuotaHistorySeries[];
 	summary: QuotaHistorySummary;
+}
+
+// --- Swarm types (mirrors internal/swarm/types.go & internal/server/routes_swarm.go) ---
+
+export type SwarmStatus = 'active' | 'completed' | 'cancelled';
+
+export type SwarmMemberRole = 'coordinator' | 'worker' | 'verifier' | 'monitor';
+
+export type SwarmMemberState = 'waiting' | 'working' | 'stopped' | 'killed';
+
+export type SwarmWakeMode = 'mentions' | 'anything';
+
+export type SwarmProfilePolicy = 'auto' | 'pool_round_robin' | 'gateway' | 'pinned';
+
+export type SwarmMessageKind = 'post' | 'control' | 'system';
+
+export type SwarmControlOp = 'create' | 'subscribe' | 'unsubscribe' | 'archive';
+
+export type SwarmWorkspaceMode = 'worktree' | 'mirror' | 'inherit';
+
+export type SwarmTab = 'overview' | 'board' | 'members';
+
+export interface SwarmMemberCounts {
+	total: number;
+	waiting: number;
+	working: number;
+	stopped: number;
+	killed: number;
+}
+
+export interface SwarmChannel {
+	name: string;
+	topic?: string;
+	created_by?: string;
+	archived: boolean;
+}
+
+export interface SwarmSummary {
+	id: string;
+	title: string;
+	repo_path: string;
+	status: SwarmStatus;
+	head: number;
+	member_counts: SwarmMemberCounts;
+	active_profiles: string[];
+	channels: SwarmChannel[];
+	created_at: string;
+	updated_at: string;
+}
+
+export interface SwarmControlPayload {
+	op: SwarmControlOp;
+	channel: string;
+	topic?: string;
+	members?: string[];
+	prev?: Record<string, string[]>;
+	next?: Record<string, string[]>;
+}
+
+export interface SwarmExecutionMeta {
+	task_id?: string;
+	profile?: string;
+	model?: string;
+	agent_type?: string;
+	failover_from?: string;
+	failover_reason?: string;
+	tokens_used?: number;
+	duration_seconds?: number;
+}
+
+export interface SwarmArtifactRef {
+	type: string;
+	path?: string;
+	caption?: string;
+	task_id?: string;
+	files_changed?: number;
+	additions?: number;
+	deletions?: number;
+}
+
+export interface SwarmBoardMessage {
+	seq: number;
+	agent: string;
+	channel?: string;
+	text: string;
+	time: string;
+	kind: SwarmMessageKind;
+	mentions: string[];
+	all: boolean;
+	channel_mentions: string[];
+	control: SwarmControlPayload | null;
+	execution?: SwarmExecutionMeta;
+	artifacts?: SwarmArtifactRef[];
+}
+
+export interface SwarmAccountHistoryEntry {
+	seq: number;
+	task_id?: string;
+	profile: string;
+	model?: string;
+	outcome: string;
+	at: string;
+}
+
+export interface SwarmMemberFailure {
+	kind: string;
+	message: string;
+	at: string;
+	task_id?: string;
+}
+
+export interface SwarmMember {
+	name: string;
+	role: SwarmMemberRole;
+	brief_seq?: number;
+	state: SwarmMemberState;
+	wake_mode: SwarmWakeMode;
+	wait_since: number;
+	last_read_seq: number;
+	last_post_seq: number;
+	channels: string[];
+	workspace_mode?: SwarmWorkspaceMode;
+	worktree_id?: string;
+	worktree_path?: string;
+	branch?: string;
+	paths?: string[];
+	read?: string[];
+	verify?: string;
+	agent_type?: string;
+	model?: string;
+	profile_policy: SwarmProfilePolicy;
+	preferred_profiles?: string[];
+	exclude_profiles?: string[];
+	active_profile: string;
+	active_task_id?: string;
+	retry_count?: number;
+	account_history?: SwarmAccountHistoryEntry[];
+	failure: SwarmMemberFailure | null;
+	killed: boolean;
+}
+
+export interface SwarmRoster {
+	version: number;
+	id: string;
+	title: string;
+	repo_path: string;
+	base_commit?: string;
+	status: SwarmStatus;
+	created_at: string;
+	updated_at: string;
+	channels: SwarmChannel[];
+	default_model?: string;
+	gateway_url?: string;
+	members: Record<string, SwarmMember>;
+}
+
+export interface SwarmPlanGoal {
+	title: string;
+	line: string;
+}
+
+export interface SwarmPlanThread {
+	id: string;
+	title: string;
+	goal: string;
+	tasks: string[];
+}
+
+export interface SwarmPlan {
+	version: number;
+	goal: SwarmPlanGoal;
+	tasks: Record<string, string>;
+	threads: SwarmPlanThread[];
+	updated_at: string;
+}
+
+export interface SwarmDetailResponse {
+	id: string;
+	repo_path?: string;
+	title?: string;
+	status?: SwarmStatus;
+	head: number;
+	etag: string;
+	unchanged: boolean;
+	delta?: boolean;
+	roster?: SwarmRoster;
+	plan?: SwarmPlan;
+	messages?: SwarmBoardMessage[];
+	member_counts?: SwarmMemberCounts;
+	active_profiles?: string[];
+	stalled?: string[];
+}
+
+export interface SwarmMessagesResponse {
+	head: number;
+	messages: SwarmBoardMessage[];
+}
+
+export interface SwarmAddMemberInput {
+	name: string;
+	role?: SwarmMemberRole;
+	brief: string;
+	wake_mode?: SwarmWakeMode;
+	channels?: string[];
+	workspace_mode?: SwarmWorkspaceMode;
+	worktree_id?: string;
+	worktree_path?: string;
+	branch?: string;
+	paths?: string[];
+	read?: string[];
+	verify?: string;
+	agent_type?: string;
+	model?: string;
+	profile_policy?: SwarmProfilePolicy;
+	preferred_profiles?: string[];
+	exclude_profiles?: string[];
+	n?: number;
+	tasks?: string[];
+}
+
+export interface SwarmAddMemberResponse {
+	added: string[];
+	members: SwarmMember[];
+	brief_seqs: number[];
+}
+
+export interface SwarmCreateInput {
+	id?: string;
+	title: string;
+	repo_path?: string;
+	default_model?: string;
+	profile_policy?: SwarmProfilePolicy;
+	gateway_url?: string;
+	plan?: SwarmPlan;
+	members?: SwarmAddMemberInput[];
+}
+
+export interface SwarmCreateResponse {
+	id: string;
+	dir: string;
+	status: SwarmStatus;
+	roster: SwarmRoster;
+}
+
+export interface SwarmUpdateInput {
+	title?: string;
+	status?: SwarmStatus;
+	plan?: SwarmPlan;
+}
+
+export interface SwarmUpdateResponse {
+	id: string;
+	title: string;
+	status: SwarmStatus;
+	updated_at: string;
+	roster: SwarmRoster;
+	plan?: SwarmPlan;
+}
+
+export interface SwarmDeleteResponse {
+	id: string;
+	deleted: boolean;
+	pruned_worktrees: string[];
+}
+
+export interface SwarmUpdateMemberInput {
+	actor?: string;
+	model?: string;
+	profile_policy?: SwarmProfilePolicy;
+	preferred_profiles?: string[];
+	subscribe_channels?: string[];
+	unsubscribe_channels?: string[];
+}
+
+export interface SwarmUpdateMemberResponse {
+	member: SwarmMember;
+	quota_bucket?: string;
+}
+
+export interface SwarmKillMemberResponse {
+	id: string;
+	name: string;
+	killed: boolean;
+	pruned_worktree: boolean;
+}
+
+export interface SwarmPostMessageInput {
+	agent?: string;
+	channel?: string;
+	text: string;
+	artifacts?: SwarmArtifactRef[];
+}
+
+export interface SwarmPostMessageResponse {
+	seq: number;
+	woken: string[];
+	message: SwarmBoardMessage;
+}
+
+export interface SwarmCreateChannelInput {
+	actor?: string;
+	name: string;
+	topic?: string;
+}
+
+export interface SwarmCreateChannelResponse {
+	seq: number;
+	channel: string;
+	message: SwarmBoardMessage;
+}
+
+export interface SwarmArchiveChannelResponse {
+	seq: number;
+	channel: string;
+	archived: boolean;
+	message: SwarmBoardMessage;
+}
+
+export interface SwarmApplyInput {
+	dry_run?: boolean;
+	no_prune?: boolean;
+	three_way?: boolean;
+}
+
+export interface SwarmApplyResult {
+	task_id: string;
+	worktree_id: string;
+	base_repo_path: string;
+	files_applied: number;
+	additions: number;
+	deletions: number;
+	dry_run: boolean;
+	pruned: boolean;
 }

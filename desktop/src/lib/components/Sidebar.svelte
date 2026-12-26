@@ -2,6 +2,7 @@
 	import { Switch } from 'bits-ui';
 	import FolderPlus from '@lucide/svelte/icons/folder-plus';
 	import Leaf from '@lucide/svelte/icons/leaf';
+	import Network from '@lucide/svelte/icons/network';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Terminal from '@lucide/svelte/icons/terminal';
 	import UserPlus from '@lucide/svelte/icons/user-plus';
@@ -35,6 +36,21 @@
 				{formatPct(fleet.poolQuotaAvg)}
 			</span>
 		</div>
+		<button
+			type="button"
+			data-testid="sidebar-swarm-toggle"
+			aria-pressed={fleet.swarmOpen}
+			onclick={() => (fleet.swarmOpen = !fleet.swarmOpen)}
+			class="flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1 text-xs font-medium tactile-press {fleet.swarmOpen
+				? 'border-primary bg-selected text-foreground'
+				: 'border-border bg-card text-muted-foreground hover:bg-hover hover:text-foreground'}"
+		>
+			<span class="inline-flex items-center gap-2">
+				<Network class="size-3" aria-hidden="true" />
+				<span>Swarm</span>
+			</span>
+			<span class="font-mono text-xs">{fleet.swarmOpen ? 'ativo' : 'abrir'}</span>
+		</button>
 	</div>
 
 	<div class="flex-1 overflow-y-auto p-3 space-y-5 min-h-0">
