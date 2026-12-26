@@ -12,31 +12,30 @@
 - Priority: P1
 - Description: Port high-ROI efficiency primitives inspired by `ye-sandbox/dev-harness` into `multigravity-cli` (Wave A parallel disjoint packages, then Wave B swarm/guard/MCP wiring).
 
-- [ ] **[03.5.1]** `[APPROVED]` `[PARALLEL: WA]` Implement `ScopeGuardrail` (`porcelain -z -uall`, rename/copy pairs, fast-link skip, `.multigravity/swarms/` protection, revert)
+- [x] **[03.5.1]** `[APPROVED]` `[PARALLEL: WA]` Implement `ScopeGuardrail` (`porcelain -z -uall`, rename/copy pairs, fast-link skip, `.multigravity/swarms/` protection, revert) (`7407784`)
   - `Type:` `code`
   - `Read:` `internal/dispatch/workspace.go, internal/worktree/types.go`
   - `Paths:` `internal/dispatch/guardrail.go, internal/dispatch/guardrail_test.go`
   - `Verify:` `go test -v ./internal/dispatch -run 'Test.*Guardrail|Test.*Porcelain'`
-- [ ] **[03.5.2]** `[APPROVED]` `[PARALLEL: WA]` Implement `StripANSI`, `TruncateHeadTail`, `ParseCLIUsage` (+ `cached_tokens`), and `ParseSessionID`
+- [x] **[03.5.2]** `[APPROVED]` `[PARALLEL: WA]` Implement `StripANSI`, `TruncateHeadTail`, `ParseCLIUsage` (+ `cached_tokens`), and `ParseSessionID` (`33b6497`)
   - `Type:` `code`
   - `Read:` `internal/dispatch/types.go`
   - `Paths:` `internal/dispatch/output_trim.go, internal/dispatch/output_trim_test.go`
   - `Verify:` `go test -v ./internal/dispatch -run 'Test.*ANSI|Test.*Truncate|Test.*CLIUsage|Test.*SessionID'`
-- [ ] **[03.5.3]** `[APPROVED]` `[PARALLEL: WA]` Implement swarm hard budget types, usage aggregation, and breach checker
+- [x] **[03.5.3]** `[APPROVED]` `[PARALLEL: WA]` Implement swarm hard budget types, usage aggregation, and breach checker (`4922486`)
   - `Type:` `code`
   - `Read:` `internal/swarm/types.go`
   - `Paths:` `internal/swarm/budget.go, internal/swarm/budget_test.go`
   - `Verify:` `go test -v ./internal/swarm -run 'Test.*Budget'`
-- [ ] **[03.5.4]** `[APPROVED]` `[PARALLEL: WA]` Implement compact `Handoff` / `Verdict` / `Report` parser for swarm turns
+- [x] **[03.5.4]** `[APPROVED]` `[PARALLEL: WA]` Implement compact `Handoff` / `Verdict` / `Report` parser for swarm turns (`8316122`)
   - `Type:` `code`
   - `Read:` `internal/swarm/types.go`
   - `Paths:` `internal/swarm/handoff.go, internal/swarm/handoff_test.go`
   - `Verify:` `go test -v ./internal/swarm -run 'Test.*Handoff|Test.*Verdict|Test.*Report'`
-- [ ] **[03.5.5]** `[APPROVED]` Wire Wave A primitives into `internal/swarm/`, `internal/agent/guard.go`, and `internal/mcp/tools_swarm.go` (Wave B)
-  - `Type:` `code`
-  - `Read:` `internal/swarm/scheduler.go, internal/swarm/prompt.go, internal/agent/guard.go, internal/mcp/tools_swarm.go`
-  - `Paths:` `internal/swarm/types.go, internal/swarm/scheduler.go, internal/swarm/prompt.go, internal/swarm/store.go, internal/swarm/scheduler_test.go, internal/agent/guard.go`
-  - `Verify:` `go test ./internal/swarm ./internal/dispatch ./internal/agent ./internal/mcp`
+- [ ] **[03.5.5]** `[APPROVED]` `[PARALLEL: WB]` Wire Wave A primitives into `internal/swarm/`, `internal/agent/guard.go`, and `internal/mcp/tools_swarm.go` (Wave B)
+  - `[03.5.5a]` `internal/agent/guard.go` + `internal/agent/agent_test.go` (`RoleVerifier`/`RoleMonitor` read-only + `.multigravity/swarms/` mutation block)
+  - `[03.5.5b]` `internal/mcp/tools_swarm.go` + `internal/mcp/tools_swarm_test.go` (live `Scheduler` bridge + `monitor` spoof guard)
+  - `[03.5.5c]` `internal/swarm/{types,store,prompt,scheduler}.go` + tests (wire `ScopeGuardrail`, `StripANSI`/`TruncateHeadTail`, `ParseCLIUsage`/`ParseSessionID`, `Budget`, `Handoff`, author diff injection for `verifier`, skip-verifier option, spoof guard)
 
 ---
 
