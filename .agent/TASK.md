@@ -7,31 +7,10 @@
 
 ## Active Task
 
-### [03.6] Wave C — Quota Optimization, Knowledge Injection & Efficiency Metrics (`[Spec 06.2]`)
-- Status: RUNNING
+### [03.7] Live Multi-Account Swarm E2E Validation
+- Status: READY FOR PLANNING
 - Priority: P2
-- Description: Implement `spend_strong` 5h-window promotion, high-confidence `.agent/knowledge/*.md` card injection, and swarm efficiency metrics (`first_pass_rate`, `self_heal_rate`, `cache_hit_rate`, `value_retention_rate`).
-
-- [ ] **[03.6.1]** `[APPROVED]` `[PARALLEL: WC]` Implement `ShouldPromoteSpendStrong` for 5h quota windows near reset
-  - `Type:` `code`
-  - `Read:` `internal/quota/types.go, internal/quota/routing.go, internal/quota/tiers.go`
-  - `Paths:` `internal/quota/spend_strong.go, internal/quota/spend_strong_test.go`
-  - `Verify:` `go test -v ./internal/quota -run 'Test.*SpendStrong'`
-- [ ] **[03.6.2]** `[APPROVED]` `[PARALLEL: WC]` Implement stdlib `.agent/knowledge/*.md` high-confidence card selector and renderer
-  - `Type:` `code`
-  - `Read:` `.agent/knowledge/000-schema.md, internal/swarm/prompt.go`
-  - `Paths:` `internal/swarm/knowledge.go, internal/swarm/knowledge_test.go`
-  - `Verify:` `go test -v ./internal/swarm -run 'Test.*Knowledge'`
-- [ ] **[03.6.3]** `[APPROVED]` `[PARALLEL: WC]` Implement `ComputeSwarmMetrics` (`first_pass_rate`, `self_heal_rate`, `cache_hit_rate`, `value_retention_rate`)
-  - `Type:` `code`
-  - `Read:` `internal/swarm/types.go`
-  - `Paths:` `internal/swarm/metrics.go, internal/swarm/metrics_test.go`
-  - `Verify:` `go test -v ./internal/swarm -run 'Test.*Metrics'`
-- [ ] **[03.6.4]** `[APPROVED]` Wire Wave C primitives into `AccountRouter`, `SynthesizeTurnPrompt`, and `routes_swarm` metrics endpoint
-  - `Type:` `code`
-  - `Read:` `internal/swarm/router.go, internal/swarm/prompt.go, internal/server/routes_swarm.go`
-  - `Paths:` `internal/swarm/router.go, internal/swarm/router_test.go, internal/swarm/prompt.go, internal/swarm/prompt_test.go`
-  - `Verify:` `go test ./internal/swarm ./internal/quota`
+- Description: All 3 waves of `[Spec 06.2]` (Wave A primitives, Wave B swarm/guard/MCP wiring, Wave C `spend_strong`, high-confidence `.agent/knowledge/*.md` injection, and efficiency metrics) are integrated and verified. Next: live multi-account Swarm E2E validation.
 
 ---
 
@@ -39,6 +18,7 @@
 
 | Task | Title | Commit(s) | Date |
 |---|---|---|---|
+| [03.6] | Wave C — `spend_strong` 5h Promotion, Knowledge Cards & Swarm Metrics (`[Spec 06.2]`) | `23dd3e3`, `72c6d06` | 2026-12-25 |
 | [03.5] | Swarm Efficiency Primitives & Deterministic Guardrails (`[Spec 06.2]` Wave A + Wave B) | `2cfa44b`, `f696aca` | 2026-12-25 |
 | [03.4] | Desktop Swarm View (Overview, Board, Members, Failover History, Apply) — Phase 4 | pending | 2026-12-26 |
 | [03.3] | Swarm REST/SSE Routes, MCP Tools & CLI Subcommands — Phase 3 | 1c6bd82 | 2026-12-25 |

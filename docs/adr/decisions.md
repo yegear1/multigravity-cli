@@ -396,7 +396,7 @@ type: architectural-decision-log
   4. **Phase 4 — Desktop UI (`desktop/`):** new Swarm view/tab subscribing to SSE, displaying Overview (`plan.json`), Board feed (`#seq` jumps, channel filters), Members roster (showing **active account + failover history badge** like `dev-a → 429 → dev-b`), and worktree diff/apply controls.
 
 ### [Spec 06.2] Swarm Efficiency Primitives & Deterministic Guardrails (Wave A / B / C)
-- **Status:** Wave A & Wave B implemented and integrated; Wave C planned.
+- **Status:** Implemented (Wave A, Wave B, and Wave C integrated and verified).
 - **Context:** Analysis of `ye-sandbox/dev-harness` and METR multi-agent audit takeaways showed that at our scale (solo/small team, multi-account pool, 3–10 concurrent workers), the highest-leverage improvements are deterministic guardrails, real token/cache telemetry, compact structured handoffs, head+tail failure trimming, and hard turn/token budgets — without porting `NativePatchEngine` (`HASHLINE`), `best_of` defaults, or full `docker`/`bwrap` sandboxing.
 - **Wave A — Standalone Efficiency Primitives (disjoint new files, zero new deps):**
   1. **`[03.5.1]` Scope Guardrail (`internal/dispatch/guardrail.go`):**
