@@ -148,6 +148,8 @@ type ExecutionMeta struct {
 	FailoverFrom    string  `json:"failover_from,omitempty"`
 	FailoverReason  string  `json:"failover_reason,omitempty"`
 	TokensUsed      int     `json:"tokens_used,omitempty"`
+	CachedTokens    int     `json:"cached_tokens,omitempty"`
+	SessionID       string  `json:"session_id,omitempty"`
 	DurationSeconds float64 `json:"duration_seconds,omitempty"`
 }
 
@@ -175,6 +177,7 @@ type BoardMessage struct {
 	ChannelMentions []string        `json:"channel_mentions"`
 	Control         *ControlPayload `json:"control"`
 	Execution       *ExecutionMeta  `json:"execution,omitempty"`
+	Handoff         *Handoff        `json:"handoff,omitempty"`
 	Artifacts       []ArtifactRef   `json:"artifacts,omitempty"`
 }
 
@@ -240,6 +243,7 @@ type Roster struct {
 	Channels     []Channel          `json:"channels"`
 	DefaultModel string             `json:"default_model,omitempty"`
 	GatewayURL   string             `json:"gateway_url,omitempty"`
+	Budget       *BudgetConfig      `json:"budget,omitempty"`
 	Members      map[string]*Member `json:"members"`
 }
 
@@ -275,6 +279,7 @@ type CreateSwarmOptions struct {
 	DefaultModel  string        `json:"default_model,omitempty"`
 	ProfilePolicy ProfilePolicy `json:"profile_policy,omitempty"`
 	GatewayURL    string        `json:"gateway_url,omitempty"`
+	Budget        *BudgetConfig `json:"budget,omitempty"`
 	Plan          *Plan         `json:"plan,omitempty"`
 }
 
@@ -286,6 +291,7 @@ type PostMessageOptions struct {
 	Kind      MessageKind     `json:"kind,omitempty"`
 	Control   *ControlPayload `json:"control,omitempty"`
 	Execution *ExecutionMeta  `json:"execution,omitempty"`
+	Handoff   *Handoff        `json:"handoff,omitempty"`
 	Artifacts []ArtifactRef   `json:"artifacts,omitempty"`
 }
 

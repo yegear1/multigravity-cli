@@ -3,6 +3,7 @@ package swarm
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -190,5 +191,99 @@ func TestSynthesizeTurnPrompt_FailureTailBounded(t *testing.T) {
 	secOther := buildFailureSection(&MemberFailure{Kind: "timeout", Message: hugeErr}, "gemini-3.8-flash-low", "", hugeErr)
 	if len(secOther) > MaxFailureTailBytes {
 		t.Fatalf("non-verify failure section exceeded MaxFailureTailBytes: got %d > %d", len(secOther), MaxFailureTailBytes)
+	}
+}
+
+func TestSynthesizeTurnPrompt_FailureStripsANSIAndPreservesHeadTail(t *testing.T) {
+	ansiDiag := "\x1b[31mROOT_CAUSE_HEAD\x1b[0m\n" + strings.Repeat("middle-line\n", 150) + "\x1b[33mSUMMARY_TAIL\x1b[0m"
+	secVerify := buildFailureSection(&MemberFailure{Kind: "verify_failed"}, "gemini-3.8-flash-low", ansiDiag, "")
+	if strings.Contains(secVerify, "\x1b[") {
+		t.Fatalf("expected ANSI stripped in verify failure section: %q", secVerify)
+	}
+	if !strings.Contains(secVerify, "ROOT_CAUSE_HEAD") || !strings.Contains(secVerify, "SUMMARY_TAIL") {
+		t.Fatalf("expected both head and tail preserved in verify failure section:\n%s", secVerify)
+	}
+	if len(secVerify) > MaxFailureTailBytes {
+		t.Fatalf("verify failure section exceeded MaxFailureTailBytes: %d", len(secVerify))
+	}
+
+	secOther := buildFailureSection(&MemberFailure{Kind: "agent_error", Message: ansiDiag}, "gemini-3.8-flash-low", "", "")
+	if strings.Contains(secOther, "\x1b[") {
+		t.Fatalf("expected ANSI stripped in non-verify failure section: %q", secOther)
+	}
+	if !strings.Contains(secOther, "ROOT_CAUSE_HEAD") || !strings.Contains(secOther, "SUMMARY_TAIL") {
+		t.Fatalf("expected both head and tail preserved in non-verify failure section:\n%s", secOther)
+	}
+	if len(secOther) > MaxFailureTailBytes {
+		t.Fatalf("non-verify failure section exceeded MaxFailureTailBytes: %d", len(secOther))
+	}
+}
+
+func TestSynthesizeTurnPrompt_GuardrailHandoffFooterByRole(t *testing.T) {
+	for _, role := range []MemberRole{RoleWorker, RoleVerifier} {
+		prompt := SynthesizeTurnPrompt(PromptInput{
+			Member: &Member{Name: "m", Role: role},
+		})
+		if !strings.Contains(prompt, "STATUS: <DONE|DONE_WITH_CONCERNS|BLOCKED|NEEDS_CONTEXT|REJECTED>") {
+			t.Fatalf("expected HandoffFooterInstruction for role %s:\n%s", role, prompt)
+		}
+	}
+
+	monPrompt := SynthesizeTurnPrompt(PromptInput{
+		Member: &Member{Name: "mon", Role: RoleMonitor},
+	})
+	if strings.Contains(monPrompt, "STATUS: <DONE|DONE_WITH_CONCERNS|BLOCKED|NEEDS_CONTEXT|REJECTED>") {
+		t.Fatalf("did not expect HandoffFooterInstruction for RoleMonitor:\n%s", monPrompt)
+	}
+}
+
+func TestSynthesizeTurnPrompt_AuthorWorktreeDiffInjectedAndBounded(t *testing.T) {
+	wtDir := t.TempDir()
+	runGit := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", wtDir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v (%s)", args, err, string(out))
+		}
+	}
+	runGit("init")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "user.name", "Test")
+	target := filepath.Join(wtDir, "widget.go")
+	if err := os.WriteFile(target, []byte("package widget\nfunc Answer() int { return 1 }\n"), 0o644); err != nil {
+		t.Fatalf("write widget.go: %v", err)
+	}
+	runGit("add", "widget.go")
+	runGit("commit", "-m", "init")
+
+	var bigChange strings.Builder
+	bigChange.WriteString("package widget\nfunc Answer() int { return 42 }\n")
+	for i := 0; i < 200; i++ {
+		bigChange.WriteString(fmt.Sprintf("// filler line %d %s\n", i, strings.Repeat("z", 40)))
+	}
+	if err := os.WriteFile(target, []byte(bigChange.String()), 0o644); err != nil {
+		t.Fatalf("modify widget.go: %v", err)
+	}
+
+	prompt := SynthesizeTurnPrompt(PromptInput{
+		Member: &Member{
+			Name: "verifier",
+			Role: RoleVerifier,
+		},
+		Brief: &BoardMessage{
+			Seq:   1,
+			Agent: "coordinator",
+			Text:  "@verifier Verify widget changes",
+		},
+		AuthorWorktreeDir: wtDir,
+	})
+
+	if len(prompt) > MaxPromptBytes {
+		t.Fatalf("prompt exceeded MaxPromptBytes: %d > %d", len(prompt), MaxPromptBytes)
+	}
+	if !strings.Contains(prompt, "[AUTHOR WORKTREE DIFF]") {
+		t.Fatalf("expected [AUTHOR WORKTREE DIFF] in prompt:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "widget.go") || !strings.Contains(prompt, "return 42") {
+		t.Fatalf("expected author diff details in prompt:\n%s", prompt)
 	}
 }

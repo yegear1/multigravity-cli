@@ -27,19 +27,21 @@ const (
 	MaxInlineFileLines = 150
 
 	maxGitSummaryBytes = 1500
+	maxAuthorDiffBytes = 4096
 	gitCmdTimeout      = 2 * time.Second
 )
 
 // PromptInput supplies the context needed to synthesize a bounded, account-free turn prompt.
 type PromptInput struct {
-	Member           *Member
-	Brief            *BoardMessage
-	Unread           []BoardMessage
-	RepoRoot         string
-	PrevFailure      *MemberFailure
-	PrevVerifyOutput string
-	PrevLogTail      string
-	PrevModel        string
+	Member            *Member
+	Brief             *BoardMessage
+	Unread            []BoardMessage
+	RepoRoot          string
+	AuthorWorktreeDir string
+	PrevFailure       *MemberFailure
+	PrevVerifyOutput  string
+	PrevLogTail       string
+	PrevModel         string
 }
 
 // SynthesizeTurnPrompt constructs a UTF-8 safe prompt bounded to MaxPromptBytes.
@@ -106,6 +108,17 @@ func SynthesizeTurnPrompt(in PromptInput) string {
 		remaining -= len(gitSec)
 	}
 
+	// Best-effort author worktree diff when waking a verifier.
+	var authorDiffSec string
+	if strings.TrimSpace(in.AuthorWorktreeDir) != "" && remaining > 64 {
+		authorBudget := min(remaining/2, maxAuthorDiffBytes)
+		if authorBudget < 256 && remaining >= 256 {
+			authorBudget = 256
+		}
+		authorDiffSec = buildAuthorWorktreeDiffSection(in.AuthorWorktreeDir, authorBudget)
+		remaining -= len(authorDiffSec)
+	}
+
 	// Unread board delta (keep newest messages first if truncated, emit oldest -> newest).
 	var unreadSec string
 	if len(in.Unread) > 0 && remaining > 32 {
@@ -124,6 +137,9 @@ func SynthesizeTurnPrompt(in PromptInput) string {
 	out.WriteString(core.String())
 	if unreadSec != "" {
 		out.WriteString(unreadSec)
+	}
+	if authorDiffSec != "" {
+		out.WriteString(authorDiffSec)
 	}
 	if readSec != "" {
 		out.WriteString(readSec)
@@ -170,27 +186,40 @@ func buildGuardrailSection(m *Member) string {
 		sb.WriteString("- Run the verify command before completing.\n")
 	}
 	sb.WriteString("- Post your final reply starting with `@<next> [done]` (or `@coordinator [done]`).\n")
+	if m.Role == RoleWorker || m.Role == RoleVerifier {
+		sb.WriteString("\n")
+		sb.WriteString(HandoffFooterInstruction())
+		sb.WriteString("\n")
+	}
 	return sb.String()
 }
 
 func buildFailureSection(f *MemberFailure, prevModel, verifyOutput, logTail string) string {
-	hasVerify := strings.TrimSpace(verifyOutput) != ""
-	hasLog := strings.TrimSpace(logTail) != ""
+	cleanVerify := strings.TrimSpace(dispatch.StripANSI(verifyOutput))
+	cleanLog := strings.TrimSpace(dispatch.StripANSI(logTail))
+	cleanMsg := ""
+	if f != nil {
+		cleanMsg = strings.TrimSpace(dispatch.StripANSI(f.Message))
+	}
+	hasVerify := cleanVerify != ""
+	hasLog := cleanLog != ""
 	if f == nil && !hasVerify && !hasLog {
 		return ""
 	}
 
 	if f != nil && f.Kind == "verify_failed" {
-		vTail := tailBytes(strings.TrimSpace(verifyOutput), MaxFailureTailBytes)
-		lTail := tailBytes(strings.TrimSpace(logTail), MaxFailureTailBytes)
-		if vTail == "" && lTail == "" && f.Message != "" {
-			vTail = tailBytes(strings.TrimSpace(f.Message), MaxFailureTailBytes)
+		vSrc := cleanVerify
+		lSrc := cleanLog
+		if vSrc == "" && lSrc == "" && cleanMsg != "" {
+			vSrc = cleanMsg
 		}
-		rendered := strings.TrimSpace(dispatch.SynthesizeCascadeRetryPrompt("", prevModel, vTail, lTail))
+		vDiag := dispatch.TruncateHeadTail(vSrc, MaxFailureTailBytes)
+		lDiag := dispatch.TruncateHeadTail(lSrc, MaxFailureTailBytes)
+		rendered := strings.TrimSpace(dispatch.SynthesizeCascadeRetryPrompt("", prevModel, vDiag, lDiag))
 		if len(rendered) > MaxFailureTailBytes {
-			chosenLen := len(vTail)
+			chosenLen := len(vDiag)
 			if chosenLen == 0 {
-				chosenLen = len(lTail)
+				chosenLen = len(lDiag)
 			}
 			overhead := len(rendered) - chosenLen
 			if overhead < 0 {
@@ -198,17 +227,17 @@ func buildFailureSection(f *MemberFailure, prevModel, verifyOutput, logTail stri
 			}
 			innerBudget := MaxFailureTailBytes - overhead
 			if innerBudget < 64 {
-				return tailBytes(rendered, MaxFailureTailBytes)
+				return dispatch.TruncateHeadTail(rendered, MaxFailureTailBytes)
 			}
-			if vTail != "" {
-				vTail = tailBytes(vTail, innerBudget)
+			if vSrc != "" {
+				vDiag = dispatch.TruncateHeadTail(vSrc, innerBudget)
 			}
-			if lTail != "" {
-				lTail = tailBytes(lTail, innerBudget)
+			if lSrc != "" {
+				lDiag = dispatch.TruncateHeadTail(lSrc, innerBudget)
 			}
-			rendered = strings.TrimSpace(dispatch.SynthesizeCascadeRetryPrompt("", prevModel, vTail, lTail))
+			rendered = strings.TrimSpace(dispatch.SynthesizeCascadeRetryPrompt("", prevModel, vDiag, lDiag))
 		}
-		return tailBytes(rendered, MaxFailureTailBytes)
+		return dispatch.TruncateHeadTail(rendered, MaxFailureTailBytes)
 	}
 
 	var parts []string
@@ -223,25 +252,25 @@ func buildFailureSection(f *MemberFailure, prevModel, verifyOutput, logTail stri
 	header += "]"
 	parts = append(parts, header)
 
-	if f != nil && strings.TrimSpace(f.Message) != "" {
-		parts = append(parts, strings.TrimSpace(f.Message))
+	if cleanMsg != "" {
+		parts = append(parts, cleanMsg)
 	}
 	if hasVerify {
-		parts = append(parts, strings.TrimSpace(verifyOutput))
+		parts = append(parts, cleanVerify)
 	} else if hasLog {
-		parts = append(parts, strings.TrimSpace(logTail))
+		parts = append(parts, cleanLog)
 	}
 	joined := strings.Join(parts, "\n")
 	if len(joined) <= MaxFailureTailBytes {
 		return joined
 	}
-	// Preserve failure header while taking the UTF-8 safe tail of diagnostics.
+	// Preserve failure header while taking UTF-8 safe head+tail of diagnostics.
 	headLine := header + "\n"
 	if len(headLine) >= MaxFailureTailBytes {
 		return headBytes(headLine, MaxFailureTailBytes)
 	}
 	diagBody := strings.Join(parts[1:], "\n")
-	return headLine + tailBytes(diagBody, MaxFailureTailBytes-len(headLine))
+	return headLine + dispatch.TruncateHeadTail(diagBody, MaxFailureTailBytes-len(headLine))
 }
 
 func buildUnreadSection(unread []BoardMessage, budget int) string {
@@ -510,6 +539,74 @@ func buildGitSummarySection(dir string) string {
 		sb.WriteString("\n")
 	}
 	return sb.String()
+}
+
+func buildAuthorWorktreeDiffSection(dir string, budget int) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" || budget <= 64 {
+		return ""
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), gitCmdTimeout)
+	defer cancel()
+
+	statusOut, err := exec.CommandContext(ctx, "git", "-C", dir, "status", "--short").Output()
+	if err != nil {
+		return ""
+	}
+	statOut, _ := exec.CommandContext(ctx, "git", "-C", dir, "diff", "--stat").Output()
+	diffOut, _ := exec.CommandContext(ctx, "git", "-C", dir, "diff").Output()
+
+	statusText := strings.TrimSpace(dispatch.StripANSI(string(statusOut)))
+	statText := strings.TrimSpace(dispatch.StripANSI(string(statOut)))
+	diffText := strings.TrimSpace(dispatch.StripANSI(string(diffOut)))
+
+	if diffText == "" && statusText != "" {
+		if statText == "" {
+			if cachedStat, cErr := exec.CommandContext(ctx, "git", "-C", dir, "diff", "--cached", "--stat").Output(); cErr == nil {
+				statText = strings.TrimSpace(dispatch.StripANSI(string(cachedStat)))
+			}
+		}
+		if cachedDiff, cErr := exec.CommandContext(ctx, "git", "-C", dir, "diff", "--cached").Output(); cErr == nil {
+			diffText = strings.TrimSpace(dispatch.StripANSI(string(cachedDiff)))
+		}
+	}
+
+	if statusText == "" && statText == "" && diffText == "" {
+		return ""
+	}
+
+	var sb strings.Builder
+	sb.WriteString("\n[AUTHOR WORKTREE DIFF]\n")
+	if statusText != "" {
+		sb.WriteString("status:\n")
+		sb.WriteString(headBytes(statusText, min(maxGitSummaryBytes/2, budget/3)))
+		sb.WriteString("\n")
+	}
+	if statText != "" && sb.Len() < budget-64 {
+		sb.WriteString("diff --stat:\n")
+		sb.WriteString(headBytes(statText, min(maxGitSummaryBytes/2, (budget-sb.Len())/2)))
+		sb.WriteString("\n")
+	}
+	if diffText != "" {
+		const diffPrefix = "diff:\n"
+		rem := budget - sb.Len() - len(diffPrefix) - 1
+		if rem > 64 {
+			sb.WriteString(diffPrefix)
+			sb.WriteString(dispatch.TruncateHeadTail(diffText, rem))
+			sb.WriteString("\n")
+		}
+	}
+
+	out := sb.String()
+	if len(out) > budget {
+		out = headBytes(out, budget)
+	}
+	return out
 }
 
 // tailBytes returns the last maxBytes bytes of s without splitting a multi-byte UTF-8 rune.

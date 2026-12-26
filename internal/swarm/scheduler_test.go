@@ -3,11 +3,16 @@ package swarm
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ye-dev/multigravity-cli/internal/dispatch"
 )
 
 type fakeTurnRunner struct {
@@ -510,4 +515,463 @@ func TestScheduler_ConcurrentWakeupsAndCleanCancel(t *testing.T) {
 	if got := ran.Load(); got != 3 {
 		t.Fatalf("expected each worker to run once (3 total), got %d", got)
 	}
+}
+
+func TestScheduler_BudgetBreachHaltsBeforeRunner(t *testing.T) {
+	repoDir := t.TempDir()
+	roster, err := Create(CreateSwarmOptions{
+		ID:           "swm-budget-halt",
+		Title:        "Budget Gate Test",
+		RepoPath:     repoDir,
+		DefaultModel: "gemini-3.8-flash-low",
+		Budget: &BudgetConfig{
+			MaxTotalTokens:    100,
+			MaxTurnsPerMember: 2,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Create swarm: %v", err)
+	}
+	store, err := Open(repoDir, roster.ID)
+	if err != nil {
+		t.Fatalf("Open swarm: %v", err)
+	}
+	if _, _, err := store.AddMember(AddMemberOptions{
+		Name:  "worker-1",
+		Role:  RoleWorker,
+		Brief: "Do bounded work",
+	}); err != nil {
+		t.Fatalf("AddMember: %v", err)
+	}
+
+	// Prior post already consumed >= MaxTotalTokens.
+	if _, _, err := store.PostMessage(PostMessageOptions{
+		Agent: "worker-1",
+		Text:  "first attempt",
+		Execution: &ExecutionMeta{
+			TokensUsed: 120,
+		},
+	}); err != nil {
+		t.Fatalf("PostMessage: %v", err)
+	}
+
+	runner := &fakeTurnRunner{
+		fn: func(ctx context.Context, req TurnRequest, callIdx int) (TurnResult, error) {
+			t.Fatalf("runner should not be called when budget is already breached")
+			return TurnResult{}, nil
+		},
+	}
+
+	var eventsMu sync.Mutex
+	var events []Event
+	sched, err := NewScheduler(SchedulerConfig{
+		Store:  store,
+		Router: NewAccountRouter(newFakeProfileSelector("dev-a", "dev-b")),
+		Runner: runner,
+		OnEvent: func(ev Event) {
+			eventsMu.Lock()
+			events = append(events, ev)
+			eventsMu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewScheduler: %v", err)
+	}
+
+	err = sched.RunMemberTurn(context.Background(), "worker-1")
+	if err == nil {
+		t.Fatalf("expected budget breach error")
+	}
+	if got := len(runner.getCalls()); got != 0 {
+		t.Fatalf("expected 0 runner calls on budget breach, got %d", got)
+	}
+
+	loaded, err := store.LoadRoster()
+	if err != nil {
+		t.Fatalf("LoadRoster: %v", err)
+	}
+	mf := loaded.Members["worker-1"].Failure
+	if mf == nil || mf.Kind != FailureBudgetExceeded {
+		t.Fatalf("expected MemberFailure kind=%q, got %+v", FailureBudgetExceeded, mf)
+	}
+
+	eventsMu.Lock()
+	sawFailover := false
+	sawBudgetFailureEvent := false
+	for _, ev := range events {
+		if ev.Type == EventFailover {
+			sawFailover = true
+		}
+		if ev.Type == EventMemberState && ev.Data["name"] == "worker-1" {
+			if f, ok := ev.Data["failure"].(*MemberFailure); ok && f != nil && f.Kind == FailureBudgetExceeded {
+				sawBudgetFailureEvent = true
+			}
+		}
+	}
+	eventsMu.Unlock()
+
+	if sawFailover {
+		t.Fatalf("expected no failover event on budget breach")
+	}
+	if !sawBudgetFailureEvent {
+		t.Fatalf("expected EventMemberState with FailureBudgetExceeded, got %+v", events)
+	}
+
+	msgs, err := store.ReadMessages(ReadOptions{})
+	if err != nil {
+		t.Fatalf("ReadMessages: %v", err)
+	}
+	foundNotice := false
+	for _, msg := range msgs.Messages {
+		if msg.Kind == KindSystem && strings.Contains(msg.Text, "@coordinator [budget_exceeded]") {
+			foundNotice = true
+		}
+	}
+	if !foundNotice {
+		t.Fatalf("expected system notice @coordinator [budget_exceeded], got %+v", msgs.Messages)
+	}
+}
+
+func TestScheduler_BudgetBreachHaltsBeforeRetry(t *testing.T) {
+	repoDir := t.TempDir()
+	roster, err := Create(CreateSwarmOptions{
+		ID:           "swm-budget-retry",
+		Title:        "Budget Retry Gate Test",
+		RepoPath:     repoDir,
+		DefaultModel: "gemini-3.8-flash-low",
+		Budget: &BudgetConfig{
+			MaxTotalTokens: 100,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Create swarm: %v", err)
+	}
+	store, err := Open(repoDir, roster.ID)
+	if err != nil {
+		t.Fatalf("Open swarm: %v", err)
+	}
+	if _, _, err := store.AddMember(AddMemberOptions{
+		Name:  "worker-1",
+		Role:  RoleWorker,
+		Brief: "Do work",
+	}); err != nil {
+		t.Fatalf("AddMember: %v", err)
+	}
+
+	runner := &fakeTurnRunner{
+		fn: func(ctx context.Context, req TurnRequest, callIdx int) (TurnResult, error) {
+			if callIdx == 0 {
+				// Simulate sibling posting token usage while worker-1 was running.
+				if _, _, err := store.PostMessage(PostMessageOptions{
+					Agent:     "worker-2",
+					Text:      "completed sibling slice",
+					Execution: &ExecutionMeta{TokensUsed: 150},
+				}); err != nil {
+					t.Fatalf("PostMessage sibling: %v", err)
+				}
+				return TurnResult{
+					TaskID:      "tsk-1",
+					FailureKind: "rate_limited",
+					LogTail:     "HTTP 429 rate limit",
+					Err:         errors.New("rate limited"),
+				}, errors.New("rate limited")
+			}
+			t.Fatalf("runner should not retry once budget is breached")
+			return TurnResult{}, nil
+		},
+	}
+
+	var eventsMu sync.Mutex
+	var events []Event
+	sched, err := NewScheduler(SchedulerConfig{
+		Store:  store,
+		Router: NewAccountRouter(newFakeProfileSelector("dev-a", "dev-b")),
+		Runner: runner,
+		OnEvent: func(ev Event) {
+			eventsMu.Lock()
+			events = append(events, ev)
+			eventsMu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewScheduler: %v", err)
+	}
+
+	err = sched.RunMemberTurn(context.Background(), "worker-1")
+	if err == nil {
+		t.Fatalf("expected budget breach error before retry")
+	}
+	if got := len(runner.getCalls()); got != 1 {
+		t.Fatalf("expected exactly 1 runner call before retry halt, got %d", got)
+	}
+
+	eventsMu.Lock()
+	for _, ev := range events {
+		if ev.Type == EventFailover {
+			t.Fatalf("expected no failover event when budget halts retry")
+		}
+	}
+	eventsMu.Unlock()
+}
+
+func TestScheduler_ScopeViolationRetriesWithoutEscalatingModel(t *testing.T) {
+	store, _ := setupTestSwarm(t)
+	if _, _, err := store.AddMember(AddMemberOptions{
+		Name:  "scoped",
+		Role:  RoleWorker,
+		Brief: "Edit only allowed file",
+		Model: "gemini-3.8-flash-low",
+		Paths: []string{"allowed.go"},
+	}); err != nil {
+		t.Fatalf("AddMember: %v", err)
+	}
+
+	sel := newFakeProfileSelector("dev-a")
+	runner := &fakeTurnRunner{
+		fn: func(ctx context.Context, req TurnRequest, callIdx int) (TurnResult, error) {
+			if callIdx == 0 {
+				return TurnResult{
+					TaskID:       "tsk-s1",
+					ExitCode:     0,
+					VerifyOutput: "Out-of-scope modifications reverted:\n- secret.txt (??): deleted",
+					FailureKind:  FailureScopeViolation,
+					Err:          errors.New("scope guardrail violation: 1 out-of-scope file(s) reverted"),
+				}, errors.New("scope guardrail violation")
+			}
+			return TurnResult{
+				TaskID: "tsk-s2",
+				Output: "@coordinator [done] Edited only allowed.go.",
+			}, nil
+		},
+	}
+
+	sched, err := NewScheduler(SchedulerConfig{
+		Store:            store,
+		Router:           NewAccountRouter(sel),
+		Runner:           runner,
+		MaxVerifyRetries: 2,
+	})
+	if err != nil {
+		t.Fatalf("NewScheduler: %v", err)
+	}
+	if err := sched.RunMemberTurn(context.Background(), "scoped"); err != nil {
+		t.Fatalf("RunMemberTurn failed: %v", err)
+	}
+
+	calls := runner.getCalls()
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 attempts, got %d", len(calls))
+	}
+	if calls[0].Model != "gemini-3.8-flash-low" || calls[1].Model != "gemini-3.8-flash-low" {
+		t.Fatalf("expected NO model escalation on scope violation, got [%s, %s]", calls[0].Model, calls[1].Model)
+	}
+	if !strings.Contains(calls[1].Prompt, "secret.txt (??): deleted") {
+		t.Fatalf("expected scope violation feedback in retry prompt:\n%s", calls[1].Prompt)
+	}
+}
+
+func TestScheduler_PersistsCachedTokensSessionIDAndHandoff(t *testing.T) {
+	store, _ := setupTestSwarm(t)
+	if _, _, err := store.AddMember(AddMemberOptions{
+		Name:  "writer",
+		Role:  RoleWorker,
+		Brief: "Write feature",
+		Model: "gemini-3.8-flash-low",
+	}); err != nil {
+		t.Fatalf("AddMember: %v", err)
+	}
+
+	runner := &fakeTurnRunner{
+		fn: func(ctx context.Context, req TurnRequest, callIdx int) (TurnResult, error) {
+			return TurnResult{
+				TaskID:       "tsk-h1",
+				Output:       "@coordinator [done] Implemented feature cleanly.",
+				TokensUsed:   420,
+				CachedTokens: 180,
+				SessionID:    "sess-xyz-99",
+				Handoff: &Handoff{
+					Status:  HandoffDone,
+					Verdict: VerdictPass,
+					Summary: "Implemented feature cleanly.",
+				},
+				DurationSeconds: 2.3,
+			}, nil
+		},
+	}
+
+	sched, err := NewScheduler(SchedulerConfig{
+		Store:  store,
+		Router: NewAccountRouter(newFakeProfileSelector("dev-a")),
+		Runner: runner,
+	})
+	if err != nil {
+		t.Fatalf("NewScheduler: %v", err)
+	}
+	if err := sched.RunMemberTurn(context.Background(), "writer"); err != nil {
+		t.Fatalf("RunMemberTurn failed: %v", err)
+	}
+
+	res, err := store.ReadMessages(ReadOptions{})
+	if err != nil {
+		t.Fatalf("ReadMessages: %v", err)
+	}
+	var posted *BoardMessage
+	for i := range res.Messages {
+		if res.Messages[i].Agent == "writer" {
+			posted = &res.Messages[i]
+		}
+	}
+	if posted == nil {
+		t.Fatalf("expected board message from writer")
+	}
+	if posted.Execution == nil {
+		t.Fatalf("expected ExecutionMeta on board post")
+	}
+	if posted.Execution.CachedTokens != 180 || posted.Execution.SessionID != "sess-xyz-99" || posted.Execution.TokensUsed != 420 {
+		t.Fatalf("unexpected ExecutionMeta: %+v", posted.Execution)
+	}
+	if posted.Handoff == nil || posted.Handoff.Status != HandoffDone || posted.Handoff.Verdict != VerdictPass || posted.Handoff.Summary != "Implemented feature cleanly." {
+		t.Fatalf("unexpected persisted Handoff: %+v", posted.Handoff)
+	}
+}
+
+func TestScheduler_VerifierReceivesAuthorWorktreeDiff(t *testing.T) {
+	store, _ := setupTestSwarm(t)
+	authorWT := t.TempDir()
+	initTestGitRepoWithFile(t, authorWT, "main.go", "package main\nfunc v() int { return 1 }\n")
+	if err := os.WriteFile(filepath.Join(authorWT, "main.go"), []byte("package main\nfunc v() int { return 2 }\n"), 0o644); err != nil {
+		t.Fatalf("modify main.go: %v", err)
+	}
+
+	if _, _, err := store.AddMember(AddMemberOptions{
+		Name:          "author",
+		Role:          RoleWorker,
+		Brief:         "Update v()",
+		WorkspaceMode: WorkspaceWorktree,
+		WorktreePath:  authorWT,
+	}); err != nil {
+		t.Fatalf("AddMember author: %v", err)
+	}
+	if _, _, err := store.AddMember(AddMemberOptions{
+		Name:  "verifier",
+		Role:  RoleVerifier,
+		Brief: "Review author diff",
+	}); err != nil {
+		t.Fatalf("AddMember verifier: %v", err)
+	}
+
+	if _, _, err := store.PostMessage(PostMessageOptions{
+		Agent: "author",
+		Text:  "@verifier [done] updated v()",
+	}); err != nil {
+		t.Fatalf("PostMessage author: %v", err)
+	}
+
+	runner := &fakeTurnRunner{
+		fn: func(ctx context.Context, req TurnRequest, callIdx int) (TurnResult, error) {
+			return TurnResult{
+				TaskID: "tsk-ver",
+				Output: "@coordinator [done] verified.",
+			}, nil
+		},
+	}
+	sched, err := NewScheduler(SchedulerConfig{
+		Store:  store,
+		Router: NewAccountRouter(newFakeProfileSelector("dev-a")),
+		Runner: runner,
+	})
+	if err != nil {
+		t.Fatalf("NewScheduler: %v", err)
+	}
+	if err := sched.RunMemberTurn(context.Background(), "verifier"); err != nil {
+		t.Fatalf("RunMemberTurn verifier: %v", err)
+	}
+
+	calls := runner.getCalls()
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 verifier call, got %d", len(calls))
+	}
+	if !strings.Contains(calls[0].Prompt, "[AUTHOR WORKTREE DIFF]") {
+		t.Fatalf("expected [AUTHOR WORKTREE DIFF] in verifier prompt:\n%s", calls[0].Prompt)
+	}
+	if !strings.Contains(calls[0].Prompt, "return 2") {
+		t.Fatalf("expected author diff content in verifier prompt:\n%s", calls[0].Prompt)
+	}
+}
+
+func TestDispatchTurnHelpers_LogsUsageHandoffAndScopeGuardrail(t *testing.T) {
+	// Usage, cached tokens, session ID, ANSI stripping, and handoff summary preservation.
+	rawLog := "\x1b[32m@verifier\x1b[0m starting work...\n" +
+		`{"session_id":"sess-abc","usage":{"prompt_tokens":100,"completion_tokens":50,"cached_tokens":40}}` + "\n" +
+		"STATUS: DONE\nSUMMARY: Updated parser edge case."
+	var res TurnResult
+	var sub dispatch.SubtaskResult
+	applyTurnLogMetrics(&res, &sub, rawLog)
+	finalizeTurnSuccessOutput(&res)
+
+	if res.TokensUsed != 150 || res.CachedTokens != 40 || res.SessionID != "sess-abc" {
+		t.Fatalf("unexpected usage/session: %+v", res)
+	}
+	if res.Handoff == nil || res.Handoff.Status != HandoffDone {
+		t.Fatalf("expected handoff parsed, got %+v", res.Handoff)
+	}
+	if res.Output != "@verifier Updated parser edge case." {
+		t.Fatalf("expected @mention preserved with concise summary, got %q", res.Output)
+	}
+	if strings.Contains(res.LogTail, "\x1b[") {
+		t.Fatalf("expected ANSI stripped from LogTail: %q", res.LogTail)
+	}
+
+	// Token estimation fallback when CLI reports no usage.
+	var fallbackRes TurnResult
+	applyTurnLogMetrics(&fallbackRes, nil, "plain text log output without json usage")
+	if fallbackRes.TokensUsed <= 0 {
+		t.Fatalf("expected positive fallback token estimate, got %d", fallbackRes.TokensUsed)
+	}
+
+	// Scope guardrail enforcement remediates out-of-scope file and sets FailureScopeViolation.
+	wtDir := t.TempDir()
+	initTestGitRepoWithFile(t, wtDir, "allowed.txt", "ok\n")
+	if err := os.WriteFile(filepath.Join(wtDir, "allowed.txt"), []byte("updated\n"), 0o644); err != nil {
+		t.Fatalf("write allowed.txt: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wtDir, "rogue.txt"), []byte("bad\n"), 0o644); err != nil {
+		t.Fatalf("write rogue.txt: %v", err)
+	}
+
+	var guardRes TurnResult
+	violated := applyScopeGuardrail(&guardRes, TurnRequest{
+		WorkspaceDir: wtDir,
+		Paths:        []string{"allowed.txt"},
+	}, string(WorkspaceWorktree), nil)
+	if !violated {
+		t.Fatalf("expected scope violation to be detected")
+	}
+	if guardRes.FailureKind != FailureScopeViolation || guardRes.Err == nil {
+		t.Fatalf("expected FailureScopeViolation and error, got %+v", guardRes)
+	}
+	if !strings.Contains(guardRes.VerifyOutput, "rogue.txt") {
+		t.Fatalf("expected rogue.txt in VerifyOutput, got %q", guardRes.VerifyOutput)
+	}
+	if _, err := os.Stat(filepath.Join(wtDir, "rogue.txt")); !os.IsNotExist(err) {
+		t.Fatalf("expected rogue.txt deleted by guardrail")
+	}
+}
+
+func initTestGitRepoWithFile(t *testing.T, dir, filename, content string) {
+	t.Helper()
+	run := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v (%s)", args, err, string(out))
+		}
+	}
+	run("init")
+	run("config", "user.email", "test@example.com")
+	run("config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(dir, filename), []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", filename, err)
+	}
+	run("add", filename)
+	run("commit", "-m", "init")
 }
