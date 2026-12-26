@@ -7,35 +7,10 @@
 
 ## Active Task
 
-### [03.5] Swarm Efficiency Primitives & Deterministic Guardrails (`[Spec 06.2]`)
-- Status: RUNNING
-- Priority: P1
-- Description: Port high-ROI efficiency primitives inspired by `ye-sandbox/dev-harness` into `multigravity-cli` (Wave A parallel disjoint packages, then Wave B swarm/guard/MCP wiring).
-
-- [x] **[03.5.1]** `[APPROVED]` `[PARALLEL: WA]` Implement `ScopeGuardrail` (`porcelain -z -uall`, rename/copy pairs, fast-link skip, `.multigravity/swarms/` protection, revert) (`7407784`)
-  - `Type:` `code`
-  - `Read:` `internal/dispatch/workspace.go, internal/worktree/types.go`
-  - `Paths:` `internal/dispatch/guardrail.go, internal/dispatch/guardrail_test.go`
-  - `Verify:` `go test -v ./internal/dispatch -run 'Test.*Guardrail|Test.*Porcelain'`
-- [x] **[03.5.2]** `[APPROVED]` `[PARALLEL: WA]` Implement `StripANSI`, `TruncateHeadTail`, `ParseCLIUsage` (+ `cached_tokens`), and `ParseSessionID` (`33b6497`)
-  - `Type:` `code`
-  - `Read:` `internal/dispatch/types.go`
-  - `Paths:` `internal/dispatch/output_trim.go, internal/dispatch/output_trim_test.go`
-  - `Verify:` `go test -v ./internal/dispatch -run 'Test.*ANSI|Test.*Truncate|Test.*CLIUsage|Test.*SessionID'`
-- [x] **[03.5.3]** `[APPROVED]` `[PARALLEL: WA]` Implement swarm hard budget types, usage aggregation, and breach checker (`4922486`)
-  - `Type:` `code`
-  - `Read:` `internal/swarm/types.go`
-  - `Paths:` `internal/swarm/budget.go, internal/swarm/budget_test.go`
-  - `Verify:` `go test -v ./internal/swarm -run 'Test.*Budget'`
-- [x] **[03.5.4]** `[APPROVED]` `[PARALLEL: WA]` Implement compact `Handoff` / `Verdict` / `Report` parser for swarm turns (`8316122`)
-  - `Type:` `code`
-  - `Read:` `internal/swarm/types.go`
-  - `Paths:` `internal/swarm/handoff.go, internal/swarm/handoff_test.go`
-  - `Verify:` `go test -v ./internal/swarm -run 'Test.*Handoff|Test.*Verdict|Test.*Report'`
-- [ ] **[03.5.5]** `[APPROVED]` `[PARALLEL: WB]` Wire Wave A primitives into `internal/swarm/`, `internal/agent/guard.go`, and `internal/mcp/tools_swarm.go` (Wave B)
-  - `[03.5.5a]` `internal/agent/guard.go` + `internal/agent/agent_test.go` (`RoleVerifier`/`RoleMonitor` read-only + `.multigravity/swarms/` mutation block)
-  - `[03.5.5b]` `internal/mcp/tools_swarm.go` + `internal/mcp/tools_swarm_test.go` (live `Scheduler` bridge + `monitor` spoof guard)
-  - `[03.5.5c]` `internal/swarm/{types,store,prompt,scheduler}.go` + tests (wire `ScopeGuardrail`, `StripANSI`/`TruncateHeadTail`, `ParseCLIUsage`/`ParseSessionID`, `Budget`, `Handoff`, author diff injection for `verifier`, skip-verifier option, spoof guard)
+### [03.6] Swarm Live E2E Validation & Wave C Quota/Knowledge Planning
+- Status: READY FOR PLANNING
+- Priority: P2
+- Description: Wave A & Wave B of `[Spec 06.2]` (efficiency primitives, `ScopeGuardrail`, `StripANSI`/`TruncateHeadTail`, `ParseCLIUsage`/`ParseSessionID`, hard `Budget`, `Handoff`, author diff injection, `agent-guard` swarm-control protection, and MCP->Scheduler bridge) are integrated and verified. Next: live multi-account Swarm E2E validation or Wave C (`spend_strong`, high-confidence `.agent/knowledge/*.md` injection, and efficiency metrics).
 
 ---
 
@@ -43,6 +18,7 @@
 
 | Task | Title | Commit(s) | Date |
 |---|---|---|---|
+| [03.5] | Swarm Efficiency Primitives & Deterministic Guardrails (`[Spec 06.2]` Wave A + Wave B) | `2cfa44b`, `f696aca` | 2026-12-25 |
 | [03.4] | Desktop Swarm View (Overview, Board, Members, Failover History, Apply) — Phase 4 | pending | 2026-12-26 |
 | [03.3] | Swarm REST/SSE Routes, MCP Tools & CLI Subcommands — Phase 3 | 1c6bd82 | 2026-12-25 |
 | [03.2] | Swarm Scheduler, Account-Free Failover, Prompt Synthesizer & Stall Detector — Phase 2 | 15f500d | 2026-12-25 |
