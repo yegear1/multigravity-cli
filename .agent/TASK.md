@@ -7,10 +7,10 @@
 
 ## Active Task
 
-### [03.7] Live Multi-Account Swarm E2E Validation
+### [03.8] Live Multi-Account Swarm E2E Validation
 - Status: READY FOR PLANNING
 - Priority: P2
-- Description: All 3 waves of `[Spec 06.2]` (Wave A primitives, Wave B swarm/guard/MCP wiring, Wave C `spend_strong`, high-confidence `.agent/knowledge/*.md` injection, and efficiency metrics) are integrated and verified. Next: live multi-account Swarm E2E validation.
+- Description: All 3 waves of `[Spec 06.2]` plus the REST endpoint (`GET /api/v1/swarms/{id}/metrics`) and Desktop Swarm Overview metrics panel are implemented, integrated, and verified. Next: live multi-account Swarm E2E validation.
 
 ---
 
@@ -18,6 +18,7 @@
 
 | Task | Title | Commit(s) | Date |
 |---|---|---|---|
+| [03.7] | REST `GET /api/v1/swarms/{id}/metrics` & Desktop Swarm Efficiency Metrics UI | `0251dce`, `c8be91b`, `8917d86` | 2026-12-25 |
 | [03.6] | Wave C — `spend_strong` 5h Promotion, Knowledge Cards & Swarm Metrics (`[Spec 06.2]`) | `23dd3e3`, `72c6d06` | 2026-12-25 |
 | [03.5] | Swarm Efficiency Primitives & Deterministic Guardrails (`[Spec 06.2]` Wave A + Wave B) | `2cfa44b`, `f696aca` | 2026-12-25 |
 | [03.4] | Desktop Swarm View (Overview, Board, Members, Failover History, Apply) — Phase 4 | pending | 2026-12-26 |

@@ -425,3 +425,4 @@ type: architectural-decision-log
   3. **`[03.6.3]` Swarm Efficiency Metrics (`internal/swarm/metrics.go`):**
      - `MemberMetrics`, `SwarmMetrics`, and pure `ComputeSwarmMetrics(roster *Roster, msgs []BoardMessage) SwarmMetrics` computing `FirstPassRate`, `SelfHealRate`, `CacheHitRate`, and `ValueRetentionRate` (`UsedTokens` vs `WastedTokens`).
   4. **`[03.6.4]` Wave C Wiring:** Integrate optional `SpendStrong` promotion hook into `AccountRouter`, high-confidence knowledge card injection inside `SynthesizeTurnPrompt`'s 15 KB budget, and `ComputeSwarmMetrics` helper test coverage.
+  5. **`[03.7]` Metrics Perimeter:** Exposed `GET /api/v1/swarms/{id}/metrics` (and `/api/swarms/{id}/metrics` via `registerPair`) and rendered the efficiency metrics card + per-member breakdown table in Desktop `SwarmOverviewTab.svelte`.
