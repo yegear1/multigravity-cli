@@ -246,6 +246,7 @@
 			<SwarmOverviewTab
 				roster={swarm.roster}
 				plan={swarm.plan}
+				metrics={swarm.metrics}
 				counts={swarm.memberCounts}
 				activeProfiles={swarm.activeProfiles}
 				failoverCount={swarm.failoverCount}

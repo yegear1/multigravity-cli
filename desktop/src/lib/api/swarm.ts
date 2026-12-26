@@ -13,6 +13,7 @@ import type {
 	SwarmDetailResponse,
 	SwarmKillMemberResponse,
 	SwarmMessagesResponse,
+	SwarmMetrics,
 	SwarmPostMessageInput,
 	SwarmPostMessageResponse,
 	SwarmStatus,
@@ -290,6 +291,17 @@ export async function applySwarmMember(
 		method: 'POST',
 		body: JSON.stringify(input)
 	});
+}
+
+export async function getSwarmMetrics(
+	api: ApiClient,
+	id: string,
+	repoPath: string
+): Promise<SwarmMetrics> {
+	const path = withQuery(`/api/v1/swarms/${encodeURIComponent(id)}/metrics`, {
+		repo: repoPath
+	});
+	return swarmRequest<SwarmMetrics>(api, path);
 }
 
 export function swarmFrameUrl(

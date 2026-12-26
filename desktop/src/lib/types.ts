@@ -746,3 +746,38 @@ export interface SwarmApplyResult {
 	dry_run: boolean;
 	pruned: boolean;
 }
+
+export interface SwarmMemberMetrics {
+	name: string;
+	profile?: string;
+	model?: string;
+	turns: number;
+	completed_turns: number;
+	failed_turns: number;
+	failovers: number;
+	tokens_used: number;
+	cached_tokens: number;
+	additions: number;
+	deletions: number;
+	first_pass_rate?: number | null;
+	cache_hit_rate?: number | null;
+}
+
+export interface SwarmMetrics {
+	swarm_id?: string;
+	total_turns: number;
+	completed_turns: number;
+	failed_turns: number;
+	failover_count: number;
+	total_tokens: number;
+	cached_tokens: number;
+	used_tokens: number;
+	wasted_tokens: number;
+	total_additions: number;
+	total_deletions: number;
+	first_pass_rate?: number | null;
+	self_heal_rate?: number | null;
+	cache_hit_rate?: number | null;
+	value_retention_rate?: number | null;
+	members: SwarmMemberMetrics[];
+}

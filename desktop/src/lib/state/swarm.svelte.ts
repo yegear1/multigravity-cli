@@ -9,6 +9,7 @@ import {
 	deleteSwarm,
 	getSwarm,
 	getSwarmMessages,
+	getSwarmMetrics,
 	killSwarmMember,
 	listSwarms,
 	postSwarmMessage,
@@ -31,6 +32,7 @@ import type {
 	SwarmChannel,
 	SwarmCreateInput,
 	SwarmMemberCounts,
+	SwarmMetrics,
 	SwarmPlan,
 	SwarmPostMessageInput,
 	SwarmRoster,
@@ -58,6 +60,7 @@ export class SwarmState {
 	selectedSwarmId = $state<string | null>(null);
 	roster = $state.raw<SwarmRoster | null>(null);
 	plan = $state.raw<SwarmPlan | null>(null);
+	metrics = $state<SwarmMetrics | null>(null);
 	head = $state(0);
 	messages = $state.raw<SwarmBoardMessage[]>([]);
 	etag = $state('');
@@ -179,6 +182,7 @@ export class SwarmState {
 		this.selectedSwarmId = null;
 		this.roster = null;
 		this.plan = null;
+		this.metrics = null;
 		this.head = 0;
 		this.messages = [];
 		this.etag = '';
@@ -225,6 +229,7 @@ export class SwarmState {
 		this.etag = '';
 		this.head = 0;
 		this.messages = [];
+		this.metrics = null;
 		this.channelFilter = 'all';
 		this.searchQuery = '';
 		await this.refreshDetail({ incremental: false });
@@ -280,11 +285,24 @@ export class SwarmState {
 						: s
 				);
 			}
+			await this.refreshMetrics(id, repo);
 		} catch (err) {
 			if (this.disposed) return;
 			this.error = err instanceof Error ? err.message : String(err);
 		} finally {
 			if (!incremental && !this.disposed) this.loading = false;
+		}
+	}
+
+	private async refreshMetrics(id: string, repo: string): Promise<void> {
+		try {
+			const data = await getSwarmMetrics(this.api, id, repo);
+			if (this.disposed || this.selectedSwarmId !== id) return;
+			this.metrics = data;
+		} catch {
+			if (!this.disposed && this.selectedSwarmId === id) {
+				this.metrics = null;
+			}
 		}
 	}
 
