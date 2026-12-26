@@ -7,10 +7,36 @@
 
 ## Active Task
 
-### [03.5] Next Milestone Planning & Swarm E2E Validation
-- Status: READY FOR PLANNING
-- Priority: P2
-- Description: All 4 phases of Account-Agnostic Swarm (`[Spec 06.1]`) are implemented and committed. Next: live multi-account E2E validation or next milestone triage.
+### [03.5] Swarm Efficiency Primitives & Deterministic Guardrails (`[Spec 06.2]`)
+- Status: RUNNING
+- Priority: P1
+- Description: Port high-ROI efficiency primitives inspired by `ye-sandbox/dev-harness` into `multigravity-cli` (Wave A parallel disjoint packages, then Wave B swarm/guard/MCP wiring).
+
+- [ ] **[03.5.1]** `[APPROVED]` `[PARALLEL: WA]` Implement `ScopeGuardrail` (`porcelain -z -uall`, rename/copy pairs, fast-link skip, `.multigravity/swarms/` protection, revert)
+  - `Type:` `code`
+  - `Read:` `internal/dispatch/workspace.go, internal/worktree/types.go`
+  - `Paths:` `internal/dispatch/guardrail.go, internal/dispatch/guardrail_test.go`
+  - `Verify:` `go test -v ./internal/dispatch -run 'Test.*Guardrail|Test.*Porcelain'`
+- [ ] **[03.5.2]** `[APPROVED]` `[PARALLEL: WA]` Implement `StripANSI`, `TruncateHeadTail`, `ParseCLIUsage` (+ `cached_tokens`), and `ParseSessionID`
+  - `Type:` `code`
+  - `Read:` `internal/dispatch/types.go`
+  - `Paths:` `internal/dispatch/output_trim.go, internal/dispatch/output_trim_test.go`
+  - `Verify:` `go test -v ./internal/dispatch -run 'Test.*ANSI|Test.*Truncate|Test.*CLIUsage|Test.*SessionID'`
+- [ ] **[03.5.3]** `[APPROVED]` `[PARALLEL: WA]` Implement swarm hard budget types, usage aggregation, and breach checker
+  - `Type:` `code`
+  - `Read:` `internal/swarm/types.go`
+  - `Paths:` `internal/swarm/budget.go, internal/swarm/budget_test.go`
+  - `Verify:` `go test -v ./internal/swarm -run 'Test.*Budget'`
+- [ ] **[03.5.4]** `[APPROVED]` `[PARALLEL: WA]` Implement compact `Handoff` / `Verdict` / `Report` parser for swarm turns
+  - `Type:` `code`
+  - `Read:` `internal/swarm/types.go`
+  - `Paths:` `internal/swarm/handoff.go, internal/swarm/handoff_test.go`
+  - `Verify:` `go test -v ./internal/swarm -run 'Test.*Handoff|Test.*Verdict|Test.*Report'`
+- [ ] **[03.5.5]** `[APPROVED]` Wire Wave A primitives into `internal/swarm/`, `internal/agent/guard.go`, and `internal/mcp/tools_swarm.go` (Wave B)
+  - `Type:` `code`
+  - `Read:` `internal/swarm/scheduler.go, internal/swarm/prompt.go, internal/agent/guard.go, internal/mcp/tools_swarm.go`
+  - `Paths:` `internal/swarm/types.go, internal/swarm/scheduler.go, internal/swarm/prompt.go, internal/swarm/store.go, internal/swarm/scheduler_test.go, internal/agent/guard.go`
+  - `Verify:` `go test ./internal/swarm ./internal/dispatch ./internal/agent ./internal/mcp`
 
 ---
 

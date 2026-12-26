@@ -394,3 +394,25 @@ type: architectural-decision-log
   2. **Phase 2 — Scheduler & Account-Free Dispatch Integration:** wakeup queue, `SelectEligibleProfilesForModel` routing, bounded prompt synthesis from `board.jsonl` + worktree state, `rate_limited` rotation, `verify_failed` escalation, and built-in stall detector.
   3. **Phase 3 — Perimeter (`internal/server/routes_swarm.go`, `internal/mcp/tools_swarm.go`, `internal/cmd/swarm.go`):** dual-prefix REST routes, SSE events, MCP tools, and CLI subcommands (`multigravity swarm ...`).
   4. **Phase 4 — Desktop UI (`desktop/`):** new Swarm view/tab subscribing to SSE, displaying Overview (`plan.json`), Board feed (`#seq` jumps, channel filters), Members roster (showing **active account + failover history badge** like `dev-a → 429 → dev-b`), and worktree diff/apply controls.
+
+### [Spec 06.2] Swarm Efficiency Primitives & Deterministic Guardrails (Wave A / B / C)
+- **Status:** Approved (Wave A active).
+- **Context:** Analysis of `ye-sandbox/dev-harness` and METR multi-agent audit takeaways showed that at our scale (solo/small team, multi-account pool, 3–10 concurrent workers), the highest-leverage improvements are deterministic guardrails, real token/cache telemetry, compact structured handoffs, head+tail failure trimming, and hard turn/token budgets — without porting `NativePatchEngine` (`HASHLINE`), `best_of` defaults, or full `docker`/`bwrap` sandboxing.
+- **Wave A — Standalone Efficiency Primitives (disjoint new files, zero new deps):**
+  1. **`[03.5.1]` Scope Guardrail (`internal/dispatch/guardrail.go`):**
+     - `ParsePorcelainZ(raw string) []PorcelainEntry` parsing `git status --porcelain -z -uall` (handling `R`/`C` rename/copy pairs so both destination and origin are checked).
+     - `EnforceScopeGuardrail(worktreeDir string, allowedPaths []string) ([]GuardrailViolation, error)` skipping untracked fast-link directory symlinks (`.venv`, `node_modules`), supporting exact paths, directory prefixes (`pkg/foo/`), and `filepath.Match` globs, ALWAYS forbidding `.multigravity/swarms/`, reverting tracked edits via `git reset -q HEAD -- <path>` + `git checkout -- <path>`, and deleting untracked/staged files strictly inside `worktreeDir`.
+  2. **`[03.5.2]` Output Trim & CLI Usage Parser (`internal/dispatch/output_trim.go`):**
+     - `StripANSI(s string) string` (CSI, OSC, two-byte escapes) and UTF-8-safe `TruncateHeadTail(s string, maxBytes int) string` preserving both head (root cause) and tail (summary).
+     - `ExtractJSONDocuments(output string) []any`, `ParseCLIUsage(output string, accumulate bool) *CLIUsage` (normalizing `usage`/`usageMetadata`/`tokenUsage`/`token_usage` + Anthropic `cache_read_input_tokens`/`cache_creation_input_tokens`), and `ParseSessionID(output string) string` (`session_id`/`sessionID`/`sessionId`/`thread_id`/`threadId`/`thread.id`).
+  3. **`[03.5.3]` Swarm Hard Budget (`internal/swarm/budget.go`):**
+     - Constants `FailureBudgetExceeded = "budget_exceeded"` and `FailureScopeViolation = "scope_violation"`.
+     - `BudgetConfig` (`MaxTurnsPerMember`, `MaxTotalTokens`, `MaxMembers`), `BudgetUsage` (`MemberTurns`, `TotalTokens`, `ActiveMembers`), `ComputeBudgetUsage(roster *Roster, msgs []BoardMessage) BudgetUsage`, and `CheckBudget(cfg BudgetConfig, usage BudgetUsage, memberName string) (breachKind, reason string)`.
+  4. **`[03.5.4]` Compact Handoff Contract (`internal/swarm/handoff.go`):**
+     - Constants `MaxSummaryBytes = 1500`, `MaxReportBytes = 6000`.
+     - `HandoffStatus` (`DONE|DONE_WITH_CONCERNS|BLOCKED|NEEDS_CONTEXT|REJECTED`), `HandoffVerdict` (`CLEAR|CONFLICT|PASS|FAIL|NOT_PROVEN`), `Handoff`, `ExtractHandoff(output string) Handoff` (scans backwards after last `STATUS:` across JSON docs or raw text), `ExtractVerdict(output string) HandoffVerdict`, `ExtractReport(output string) string` (`<<<REPORT ... REPORT>>>` fallback to summary), and `HandoffFooterInstruction() string`.
+- **Wave B — Wiring into Swarm, Guard & MCP (sequential after Wave A merges):**
+  - Integrate `EnforceScopeGuardrail`, `StripANSI` + `TruncateHeadTail`, `ParseCLIUsage` (`TokensUsed` + `CachedTokens`), `ParseSessionID`, `CheckBudget` (no fallback after breach), and `ExtractHandoff` into `internal/swarm/scheduler.go`, `prompt.go`, `types.go`, and `store.go`.
+  - Inject author worktree `git diff --stat`/bounded diff when waking `verifier`, add deterministic skip-LLM-verifier option for green micro-tasks, add `verifier`/`monitor` to `agent.IsReadOnlyRole`, block worker spoof of `coordinator`/`monitor` in `Store.PostMessage`, and bridge MCP `swarm_add`/`swarm_post` to live `Scheduler` when registered.
+- **Wave C — Quota Optimization & Telemetry (future):**
+  - `spend_strong` promotion when 5h quota window is near reset with spare capacity, high-confidence `.agent/knowledge/*.md` card injection, and `first_pass_rate` / `self_heal_rate` / `cache_hit_rate` / `value_retention_rate` metrics.
