@@ -791,3 +791,72 @@ func TestBuildAgentEnv_Worktree(t *testing.T) {
 		t.Errorf("inferred: expected PYTHONPATH=%q, got %q", expectedPythonPath, envMapInferred["PYTHONPATH"])
 	}
 }
+
+func TestIsReadOnlyRole_MonitorAndVerifier(t *testing.T) {
+	if !IsReadOnlyRole(RoleMonitor) {
+		t.Errorf("expected IsReadOnlyRole(%q) == true", RoleMonitor)
+	}
+	if IsReadOnlyRole(RoleVerifier) {
+		t.Errorf("expected IsReadOnlyRole(%q) == false", RoleVerifier)
+	}
+}
+
+func TestIsProtectedControlPath(t *testing.T) {
+	repoDir := "/home/user/project"
+
+	protected := []string{
+		".multigravity/swarms",
+		".multigravity/swarms/swm-1/board.jsonl",
+		"./.multigravity/swarms/foo",
+		".multigravity/swarms/../swarms/bar",
+		".multigravity\\swarms\\swm-1\\board.jsonl",
+		filepath.Join(repoDir, ".multigravity", "swarms"),
+		filepath.Join(repoDir, ".multigravity", "swarms", "swm-1", "board.jsonl"),
+	}
+	for _, p := range protected {
+		if !IsProtectedControlPath(repoDir, p) {
+			t.Errorf("expected IsProtectedControlPath(%q, %q) == true", repoDir, p)
+		}
+	}
+
+	allowed := []string{
+		"",
+		".multigravity/worktrees/wt-1/main.go",
+		".multigravity/swarms-backup/board.jsonl",
+		".multigravity/swarms/../worktrees/wt-1/main.go",
+		"src/main.go",
+		"/other/repo/.multigravity/swarms/swm-1/board.jsonl",
+	}
+	for _, p := range allowed {
+		if IsProtectedControlPath(repoDir, p) {
+			t.Errorf("expected IsProtectedControlPath(%q, %q) == false", repoDir, p)
+		}
+	}
+}
+
+func TestInterceptSubshellMutationWithRole_ProtectedControlPaths(t *testing.T) {
+	repoDir := "/home/user/project"
+
+	blocked := []string{
+		"echo 'fake' > .multigravity/swarms/swm-1/board.jsonl",
+		"echo 'fake' >> ./.multigravity/swarms/swm-1/board.jsonl",
+		"touch .multigravity/swarms/new-file",
+		"rm -rf .multigravity/swarms/swm-1",
+		"mv .multigravity/swarms/swm-1/board.jsonl tmp.jsonl",
+		"mv tmp.jsonl .multigravity/swarms/swm-1/board.jsonl",
+		"sed -i 's/a/b/' .multigravity/swarms/swm-1/board.jsonl",
+	}
+	for _, cmd := range blocked {
+		err := InterceptSubshellMutationWithRole(repoDir, cmd, RoleDeveloper, false)
+		if err == nil {
+			t.Errorf("expected RoleDeveloper command %q to be blocked, got nil", cmd)
+		} else if !strings.Contains(err.Error(), "protected swarm control path") {
+			t.Errorf("expected protected swarm control path error for %q, got: %v", cmd, err)
+		}
+	}
+
+	// Normal worktree file mutation remains allowed for RoleDeveloper.
+	if err := InterceptSubshellMutationWithRole(repoDir, "touch .multigravity/worktrees/wt-1/main.go", RoleDeveloper, false); err != nil {
+		t.Errorf("expected worktree mutation to be allowed for RoleDeveloper, got: %v", err)
+	}
+}

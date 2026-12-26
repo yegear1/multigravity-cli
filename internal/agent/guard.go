@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -13,12 +14,13 @@ const (
 	RoleVerifier   = "verifier"
 	RoleReviewer   = "reviewer"
 	RoleAuditor    = "auditor"
+	RoleMonitor    = "monitor"
 )
 
 // IsReadOnlyRole reports whether an execution role is inherently read-only.
 func IsReadOnlyRole(role string) bool {
 	r := strings.ToLower(strings.TrimSpace(role))
-	return r == RoleResearcher || r == RoleReviewer || r == RoleAuditor
+	return r == RoleResearcher || r == RoleReviewer || r == RoleAuditor || r == RoleMonitor
 }
 
 // SupportsNativeSandbox returns true if the runner has built-in sandboxing capabilities (e.g. Codex).
@@ -97,6 +99,42 @@ func ValidatePathWithinRepo(repoRoot, targetPath string) error {
 	}
 
 	return nil
+}
+
+// IsProtectedControlPath reports whether targetPath equals .multigravity/swarms
+// or resides under .multigravity/swarms/ relative to repoRoot.
+func IsProtectedControlPath(repoRoot, targetPath string) bool {
+	targetPath = strings.TrimSpace(targetPath)
+	if targetPath == "" {
+		return false
+	}
+
+	const controlDir = ".multigravity/swarms"
+	const controlPrefix = controlDir + "/"
+
+	normTarget := strings.ReplaceAll(filepath.ToSlash(targetPath), "\\", "/")
+
+	if repoRoot != "" {
+		absRepo, err := filepath.Abs(filepath.Clean(repoRoot))
+		if err != nil {
+			return false
+		}
+		var absTarget string
+		if filepath.IsAbs(targetPath) {
+			absTarget = filepath.Clean(targetPath)
+		} else {
+			absTarget = filepath.Clean(filepath.Join(absRepo, filepath.FromSlash(normTarget)))
+		}
+		rel, err := filepath.Rel(absRepo, absTarget)
+		if err != nil {
+			return false
+		}
+		normRel := strings.TrimPrefix(filepath.ToSlash(rel), "./")
+		return normRel == controlDir || strings.HasPrefix(normRel, controlPrefix)
+	}
+
+	cleaned := strings.TrimPrefix(path.Clean(normTarget), "./")
+	return cleaned == controlDir || strings.HasPrefix(cleaned, controlPrefix)
 }
 
 // mutatingCommands contains shell commands that perform filesystem mutations.
@@ -212,6 +250,10 @@ func InterceptSubshellMutationWithRole(repoRoot string, subshellCmd string, role
 					continue
 				}
 
+				if IsProtectedControlPath(cleanRoot, cleanTarget) {
+					return fmt.Errorf("subshell execution violation: blocked mutation of protected swarm control path %q", cleanTarget)
+				}
+
 				if readOnly {
 					return fmt.Errorf("subshell execution violation: redirection mutation target %q blocked in read-only mode (role: %s)", cleanTarget, cleanRole)
 				}
@@ -303,6 +345,9 @@ func InterceptSubshellMutationWithRole(repoRoot string, subshellCmd string, role
 					arg := fields[i]
 					if !strings.HasPrefix(arg, "-") {
 						target := strings.Trim(arg, "\"'`")
+						if IsProtectedControlPath(cleanRoot, target) {
+							return fmt.Errorf("subshell execution violation: blocked mutation of protected swarm control path %q", target)
+						}
 						if err := ValidatePathWithinRepo(cleanRoot, target); err != nil {
 							return fmt.Errorf("subshell execution violation: sed in-place target %q is outside repository root %q", target, cleanRoot)
 						}
@@ -327,6 +372,9 @@ func InterceptSubshellMutationWithRole(repoRoot string, subshellCmd string, role
 				target := strings.Trim(arg, "\"'`")
 				if target == "" {
 					continue
+				}
+				if IsProtectedControlPath(cleanRoot, target) {
+					return fmt.Errorf("subshell execution violation: blocked mutation of protected swarm control path %q", target)
 				}
 				if err := ValidatePathWithinRepo(cleanRoot, target); err != nil {
 					return fmt.Errorf("subshell execution violation: command %q mutation target %q is outside repository root %q", cmdName, target, cleanRoot)
