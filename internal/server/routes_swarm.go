@@ -45,6 +45,7 @@ func (s *Server) setupSwarmRoutes() {
 	s.registerPair("POST", "/swarms/{id}/channels", s.handleCreateSwarmChannel)
 	s.registerPair("POST", "/swarms/{id}/channels/{channel}/archive", s.handleArchiveSwarmChannel)
 	s.registerPair("GET", "/swarms/{id}/frame", s.handleGetSwarmFrame)
+	s.registerPair("GET", "/swarms/{id}/metrics", s.handleGetSwarmMetrics)
 }
 
 // RegisterSwarmScheduler attaches a live swarm scheduler for wakeups and SSE bridging.
@@ -1353,4 +1354,36 @@ func (s *Server) handleGetSwarmFrame(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, max-age=60")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+func (s *Server) handleGetSwarmMetrics(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	store, err := s.openSwarmStore(r, id)
+	if err != nil {
+		if isSwarmErrorNotFound(err) {
+			s.writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	roster, err := store.LoadRoster()
+	if err != nil {
+		if isSwarmErrorNotFound(err) {
+			s.writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		s.writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	readRes, err := store.ReadMessages(swarm.ReadOptions{})
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	metrics := swarm.ComputeSwarmMetrics(roster, readRes.Messages)
+	s.writeJSON(w, http.StatusOK, metrics)
 }
