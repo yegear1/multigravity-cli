@@ -414,5 +414,14 @@ type: architectural-decision-log
 - **Wave B — Wiring into Swarm, Guard & MCP (sequential after Wave A merges):**
   - Integrate `EnforceScopeGuardrail`, `StripANSI` + `TruncateHeadTail`, `ParseCLIUsage` (`TokensUsed` + `CachedTokens`), `ParseSessionID`, `CheckBudget` (no fallback after breach), and `ExtractHandoff` into `internal/swarm/scheduler.go`, `prompt.go`, `types.go`, and `store.go`.
   - Inject author worktree `git diff --stat`/bounded diff when waking `verifier`, add deterministic skip-LLM-verifier option for green micro-tasks, add `verifier`/`monitor` to `agent.IsReadOnlyRole`, block worker spoof of `coordinator`/`monitor` in `Store.PostMessage`, and bridge MCP `swarm_add`/`swarm_post` to live `Scheduler` when registered.
-- **Wave C — Quota Optimization & Telemetry (future):**
-  - `spend_strong` promotion when 5h quota window is near reset with spare capacity, high-confidence `.agent/knowledge/*.md` card injection, and `first_pass_rate` / `self_heal_rate` / `cache_hit_rate` / `value_retention_rate` metrics.
+- **Wave C — Quota Optimization & Telemetry (active):**
+  1. **`[03.6.1]` `spend_strong` Promotion (`internal/quota/spend_strong.go`):**
+     - `SpendStrongConfig` (`Within`, `Min5hRemaining`, `MinWeeklyRemaining`), `SpendStrongDecision`, and pure `ShouldPromoteSpendStrong(model string, buckets map[string]QuotaBucket, cfg SpendStrongConfig, now time.Time) SpendStrongDecision`.
+     - Promotes via `EscalateModel(model)` only when the relevant `Window5h` bucket has `RemainingFraction >= Min5hRemaining`, resets within `(0, Within]`, and weekly quota (if present) meets `MinWeeklyRemaining`.
+  2. **`[03.6.2]` High-Confidence Knowledge Cards (`internal/swarm/knowledge.go`):**
+     - Stdlib YAML frontmatter parser matching `.agent/knowledge/000-schema.md` (skips `000-schema.md` and `k-000-template.md`).
+     - Deterministic ranking (`k-XXX` explicit ref = `1000`, `affected_components` overlap with `paths` = `100`, `symptoms` = `50`, `tags`/`title`/stem = `5`).
+     - `SelectHighConfidenceCards` returns only `EXPLICIT`/`COMPONENT` matches; `RenderKnowledgeSection` renders compact `Approved Solution` + `What NEVER to Do` sections bounded UTF-8 safely to `maxBytes`.
+  3. **`[03.6.3]` Swarm Efficiency Metrics (`internal/swarm/metrics.go`):**
+     - `MemberMetrics`, `SwarmMetrics`, and pure `ComputeSwarmMetrics(roster *Roster, msgs []BoardMessage) SwarmMetrics` computing `FirstPassRate`, `SelfHealRate`, `CacheHitRate`, and `ValueRetentionRate` (`UsedTokens` vs `WastedTokens`).
+  4. **`[03.6.4]` Wave C Wiring:** Integrate optional `SpendStrong` promotion hook into `AccountRouter`, high-confidence knowledge card injection inside `SynthesizeTurnPrompt`'s 15 KB budget, and `ComputeSwarmMetrics` helper test coverage.

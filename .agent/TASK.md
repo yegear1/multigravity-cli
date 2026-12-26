@@ -7,10 +7,31 @@
 
 ## Active Task
 
-### [03.6] Swarm Live E2E Validation & Wave C Quota/Knowledge Planning
-- Status: READY FOR PLANNING
+### [03.6] Wave C — Quota Optimization, Knowledge Injection & Efficiency Metrics (`[Spec 06.2]`)
+- Status: RUNNING
 - Priority: P2
-- Description: Wave A & Wave B of `[Spec 06.2]` (efficiency primitives, `ScopeGuardrail`, `StripANSI`/`TruncateHeadTail`, `ParseCLIUsage`/`ParseSessionID`, hard `Budget`, `Handoff`, author diff injection, `agent-guard` swarm-control protection, and MCP->Scheduler bridge) are integrated and verified. Next: live multi-account Swarm E2E validation or Wave C (`spend_strong`, high-confidence `.agent/knowledge/*.md` injection, and efficiency metrics).
+- Description: Implement `spend_strong` 5h-window promotion, high-confidence `.agent/knowledge/*.md` card injection, and swarm efficiency metrics (`first_pass_rate`, `self_heal_rate`, `cache_hit_rate`, `value_retention_rate`).
+
+- [ ] **[03.6.1]** `[APPROVED]` `[PARALLEL: WC]` Implement `ShouldPromoteSpendStrong` for 5h quota windows near reset
+  - `Type:` `code`
+  - `Read:` `internal/quota/types.go, internal/quota/routing.go, internal/quota/tiers.go`
+  - `Paths:` `internal/quota/spend_strong.go, internal/quota/spend_strong_test.go`
+  - `Verify:` `go test -v ./internal/quota -run 'Test.*SpendStrong'`
+- [ ] **[03.6.2]** `[APPROVED]` `[PARALLEL: WC]` Implement stdlib `.agent/knowledge/*.md` high-confidence card selector and renderer
+  - `Type:` `code`
+  - `Read:` `.agent/knowledge/000-schema.md, internal/swarm/prompt.go`
+  - `Paths:` `internal/swarm/knowledge.go, internal/swarm/knowledge_test.go`
+  - `Verify:` `go test -v ./internal/swarm -run 'Test.*Knowledge'`
+- [ ] **[03.6.3]** `[APPROVED]` `[PARALLEL: WC]` Implement `ComputeSwarmMetrics` (`first_pass_rate`, `self_heal_rate`, `cache_hit_rate`, `value_retention_rate`)
+  - `Type:` `code`
+  - `Read:` `internal/swarm/types.go`
+  - `Paths:` `internal/swarm/metrics.go, internal/swarm/metrics_test.go`
+  - `Verify:` `go test -v ./internal/swarm -run 'Test.*Metrics'`
+- [ ] **[03.6.4]** `[APPROVED]` Wire Wave C primitives into `AccountRouter`, `SynthesizeTurnPrompt`, and `routes_swarm` metrics endpoint
+  - `Type:` `code`
+  - `Read:` `internal/swarm/router.go, internal/swarm/prompt.go, internal/server/routes_swarm.go`
+  - `Paths:` `internal/swarm/router.go, internal/swarm/router_test.go, internal/swarm/prompt.go, internal/swarm/prompt_test.go`
+  - `Verify:` `go test ./internal/swarm ./internal/quota`
 
 ---
 
