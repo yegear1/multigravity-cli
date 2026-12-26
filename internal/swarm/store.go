@@ -170,6 +170,12 @@ func Create(opts CreateSwarmOptions) (*Roster, error) {
 		coordPolicy = PolicyGateway
 	}
 
+	var budget *BudgetConfig
+	if opts.Budget != nil {
+		b := *opts.Budget
+		budget = &b
+	}
+
 	roster := &Roster{
 		Version:      SchemaVersion,
 		ID:           id,
@@ -182,6 +188,7 @@ func Create(opts CreateSwarmOptions) (*Roster, error) {
 		Channels:     []Channel{},
 		DefaultModel: opts.DefaultModel,
 		GatewayURL:   opts.GatewayURL,
+		Budget:       budget,
 		Members: map[string]*Member{
 			"coordinator": {
 				Name:          "coordinator",
@@ -499,6 +506,12 @@ func (s *Store) AddMember(opts AddMemberOptions) (*Member, *BoardMessage, error)
 		}
 		return nil, nil, fmt.Errorf("member %q already exists", opts.Name)
 	}
+	if roster.Budget != nil && role != RoleCoordinator && role != RoleMonitor {
+		usage := ComputeBudgetUsage(roster, nil)
+		if _, reason := CheckMemberLimit(*roster.Budget, usage); reason != "" {
+			return nil, nil, errors.New(reason)
+		}
+	}
 
 	var channels []string
 	if len(opts.Channels) == 0 {
@@ -626,6 +639,9 @@ func (s *Store) PostMessage(opts PostMessageOptions) (*BoardMessage, []string, e
 	if kind == "" {
 		kind = KindPost
 	}
+	if kind == KindPost && strings.EqualFold(strings.TrimSpace(opts.Agent), "monitor") {
+		return nil, nil, errors.New(`agent "monitor" is reserved for system messages`)
+	}
 	if kind != KindControl && strings.TrimSpace(opts.Text) == "" {
 		return nil, nil, errors.New("message text is required")
 	}
@@ -662,6 +678,7 @@ func (s *Store) PostMessage(opts PostMessageOptions) (*BoardMessage, []string, e
 		ChannelMentions: parsed.ChannelMentions,
 		Control:         opts.Control,
 		Execution:       opts.Execution,
+		Handoff:         opts.Handoff,
 		Artifacts:       opts.Artifacts,
 	}
 

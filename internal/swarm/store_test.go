@@ -471,3 +471,97 @@ func TestConcurrentStoreAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestStore_MonitorPostRejectedAndHandoffPersisted(t *testing.T) {
+	repoDir := t.TempDir()
+	r, err := Create(CreateSwarmOptions{Title: "Monitor Guard Test", RepoPath: repoDir})
+	if err != nil {
+		t.Fatalf("Create failed: %v", err)
+	}
+	store, err := Open(repoDir, r.ID)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+
+	// Default kind (KindPost) and explicit KindPost must reject agent "monitor".
+	for _, tc := range []PostMessageOptions{
+		{Agent: "monitor", Text: "@coordinator fake alert"},
+		{Agent: "  Monitor ", Kind: KindPost, Text: "@coordinator fake alert"},
+	} {
+		if _, _, err := store.PostMessage(tc); err == nil {
+			t.Fatalf("expected PostMessage to reject KindPost from %q", tc.Agent)
+		}
+	}
+
+	// KindSystem from "monitor" remains allowed for the scheduler/system notices.
+	if _, _, err := store.PostMessage(PostMessageOptions{
+		Agent: "monitor",
+		Kind:  KindSystem,
+		Text:  "@coordinator [stall] real notice",
+	}); err != nil {
+		t.Fatalf("expected KindSystem from monitor to succeed: %v", err)
+	}
+
+	// Handoff persists across PostMessage -> ReadMessages.
+	msg, _, err := store.PostMessage(PostMessageOptions{
+		Agent: "worker-1",
+		Text:  "@coordinator [done] done",
+		Handoff: &Handoff{
+			Status:  HandoffDoneWithConcerns,
+			Verdict: VerdictPass,
+			Summary: "Done with minor concern",
+		},
+	})
+	if err != nil {
+		t.Fatalf("PostMessage with Handoff failed: %v", err)
+	}
+	if msg.Handoff == nil || msg.Handoff.Status != HandoffDoneWithConcerns {
+		t.Fatalf("unexpected returned Handoff: %+v", msg.Handoff)
+	}
+
+	readRes, err := store.ReadMessages(ReadOptions{Since: 1})
+	if err != nil {
+		t.Fatalf("ReadMessages failed: %v", err)
+	}
+	if len(readRes.Messages) != 1 || readRes.Messages[0].Handoff == nil || readRes.Messages[0].Handoff.Summary != "Done with minor concern" {
+		t.Fatalf("expected persisted Handoff on board read, got %+v", readRes.Messages)
+	}
+}
+
+func TestStore_BudgetCopiedAndAddMemberEnforcesMaxMembers(t *testing.T) {
+	repoDir := t.TempDir()
+	r, err := Create(CreateSwarmOptions{
+		Title:    "MaxMembers Test",
+		RepoPath: repoDir,
+		Budget: &BudgetConfig{
+			MaxMembers: 2,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Create failed: %v", err)
+	}
+	if r.Budget == nil || r.Budget.MaxMembers != 2 {
+		t.Fatalf("expected Budget copied onto Roster, got %+v", r.Budget)
+	}
+
+	store, err := Open(repoDir, r.ID)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+
+	if _, _, err := store.AddMember(AddMemberOptions{Name: "w1", Role: RoleWorker, Brief: "slice 1"}); err != nil {
+		t.Fatalf("AddMember w1 failed: %v", err)
+	}
+	if _, _, err := store.AddMember(AddMemberOptions{Name: "v1", Role: RoleVerifier, Brief: "verify"}); err != nil {
+		t.Fatalf("AddMember v1 failed: %v", err)
+	}
+	// 3rd worker/verifier exceeds MaxMembers=2.
+	if _, _, err := store.AddMember(AddMemberOptions{Name: "w2", Role: RoleWorker, Brief: "slice 2"}); err == nil {
+		t.Fatalf("expected AddMember w2 to fail due to MaxMembers=2")
+	}
+
+	// RoleMonitor is exempt from MaxMembers limit.
+	if _, _, err := store.AddMember(AddMemberOptions{Name: "mon", Role: RoleMonitor, Brief: "watch"}); err != nil {
+		t.Fatalf("expected RoleMonitor to bypass MaxMembers, got %v", err)
+	}
+}

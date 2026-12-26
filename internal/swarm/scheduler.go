@@ -50,6 +50,8 @@ type TurnRequest struct {
 	ReadOnly      bool
 }
 
+const maxSwarmLogReadBytes = 64 * 1024
+
 // TurnResult captures the outcome and diagnostics of a single TurnRunner execution.
 type TurnResult struct {
 	TaskID          string
@@ -59,6 +61,9 @@ type TurnResult struct {
 	ExitCode        int
 	VerifyExitCode  int
 	TokensUsed      int
+	CachedTokens    int
+	SessionID       string
+	Handoff         *Handoff
 	DurationSeconds float64
 	FilesChanged    int
 	Additions       int
@@ -163,7 +168,7 @@ func (r *DispatchTurnRunner) RunTurn(ctx context.Context, req TurnRequest) (Turn
 	if completed != nil {
 		res.ExitCode = completed.ExitCode
 		res.VerifyExitCode = completed.VerificationExitCode
-		res.VerifyOutput = tailBytes(completed.VerificationOutput, MaxFailureTailBytes)
+		res.VerifyOutput = dispatch.TruncateHeadTail(dispatch.StripANSI(completed.VerificationOutput), MaxFailureTailBytes)
 		res.DurationSeconds = completed.DurationSeconds
 
 		sub.Status = completed.Status
@@ -176,9 +181,9 @@ func (r *DispatchTurnRunner) RunTurn(ctx context.Context, req TurnRequest) (Turn
 		sub.Error = waitErr.Error()
 	}
 
-	if logs, lErr := r.mgr.GetTaskLogs(req.WorkspaceDir, task.ID, MaxFailureTailBytes); lErr == nil && len(logs) > 0 {
-		res.LogTail = tailBytes(string(logs), MaxFailureTailBytes)
-		sub.LogTail = res.LogTail
+	var rawLog string
+	if logs, lErr := r.mgr.GetTaskLogs(req.WorkspaceDir, task.ID, maxSwarmLogReadBytes); lErr == nil && len(logs) > 0 {
+		rawLog = string(logs)
 	}
 
 	if rawDiff, dErr := r.mgr.GetTaskDiff(req.WorkspaceDir, task.ID, false); dErr == nil && strings.TrimSpace(rawDiff) != "" {
@@ -192,6 +197,8 @@ func (r *DispatchTurnRunner) RunTurn(ctx context.Context, req TurnRequest) (Turn
 		}
 	}
 
+	applyTurnLogMetrics(&res, &sub, rawLog)
+
 	combined := res.LogTail + "\n" + res.VerifyOutput
 	if sub.Error != "" {
 		res.Err = errors.New(sub.Error)
@@ -203,27 +210,116 @@ func (r *DispatchTurnRunner) RunTurn(ctx context.Context, req TurnRequest) (Turn
 	if quota.IsQuotaExhaustionError(res.Err, combined) {
 		res.FailureKind = "rate_limited"
 	}
-	if res.FailureKind == "" && res.LogTail != "" {
+
+	if applyScopeGuardrail(&res, req, wsMode, completed) {
+		return res, res.Err
+	}
+
+	finalizeTurnSuccessOutput(&res)
+	return res, res.Err
+}
+
+func applyTurnLogMetrics(res *TurnResult, sub *dispatch.SubtaskResult, rawLog string) {
+	if rawLog != "" {
+		cleanRawLog := dispatch.StripANSI(rawLog)
+		res.LogTail = dispatch.TruncateHeadTail(cleanRawLog, MaxFailureTailBytes)
+		if sub != nil {
+			sub.LogTail = res.LogTail
+		}
+
+		handoff := ExtractHandoff(cleanRawLog)
+		if handoff.Status != "" || handoff.Summary != "" {
+			res.Handoff = &handoff
+		}
+		res.SessionID = dispatch.ParseSessionID(rawLog)
+	}
+
+	if usage := dispatch.ParseCLIUsage(rawLog, true); usage != nil {
+		res.TokensUsed = usage.Total()
+		res.CachedTokens = usage.CachedTokens
+	} else if rawLog != "" || res.Diff != "" {
+		res.TokensUsed = quota.EstimateTokens(rawLog + res.Diff)
+	}
+}
+
+func applyScopeGuardrail(res *TurnResult, req TurnRequest, wsMode string, completed *dispatch.Task) bool {
+	if req.ReadOnly || len(req.Paths) == 0 {
+		return false
+	}
+	if wsMode != string(WorkspaceWorktree) && wsMode != string(WorkspaceMirror) {
+		return false
+	}
+	wtDir := req.WorkspaceDir
+	if completed != nil && strings.TrimSpace(completed.WorktreePath) != "" {
+		wtDir = completed.WorktreePath
+	}
+	if strings.TrimSpace(wtDir) == "" {
+		return false
+	}
+	violations, gErr := dispatch.EnforceScopeGuardrail(wtDir, req.Paths)
+	if len(violations) == 0 {
+		return false
+	}
+
+	lines := make([]string, 0, len(violations))
+	for _, v := range violations {
+		lines = append(lines, fmt.Sprintf("- %s (%s): %s", v.Path, v.Status, v.Action))
+	}
+	detail := "Out-of-scope modifications reverted:\n" + strings.Join(lines, "\n")
+	if gErr != nil {
+		detail += "\n" + gErr.Error()
+	}
+	res.FailureKind = FailureScopeViolation
+	res.VerifyOutput = dispatch.TruncateHeadTail(dispatch.StripANSI(detail), MaxFailureTailBytes)
+	res.Err = fmt.Errorf("scope guardrail violation: %d out-of-scope file(s) reverted", len(violations))
+	return true
+}
+
+func finalizeTurnSuccessOutput(res *TurnResult) {
+	if res.Err != nil || res.FailureKind != "" {
+		return
+	}
+	if res.LogTail != "" {
 		res.Output = res.LogTail
 	}
-	return res, res.Err
+	if res.Handoff != nil && strings.TrimSpace(res.Handoff.Summary) != "" {
+		summary := strings.TrimSpace(res.Handoff.Summary)
+		if prefix := leadingMentionPrefix(res.Output); prefix != "" && !strings.HasPrefix(summary, "@") {
+			res.Output = prefix + " " + summary
+		} else {
+			res.Output = summary
+		}
+	}
+}
+
+func leadingMentionPrefix(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if !strings.HasPrefix(trimmed, "@") {
+		return ""
+	}
+	fields := strings.Fields(trimmed)
+	if len(fields) == 0 || len(fields[0]) <= 1 {
+		return ""
+	}
+	return fields[0]
 }
 
 // SchedulerConfig configures the swarm Scheduler, retry budgets, and stall monitor.
 type SchedulerConfig struct {
-	Store              *Store
-	Router             *AccountRouter
-	Runner             TurnRunner
-	OnEvent            func(Event)
-	MaxRateLimitRetries int
-	MaxVerifyRetries    int
-	MaxTimeoutRetries   int
-	StallCheckInterval  time.Duration
-	StuckThreshold      time.Duration
-	StallAlertCooldown  time.Duration
-	MaxStallAlerts      int
-	CooldownFallback    time.Duration
-	Now                 func() time.Time
+	Store                     *Store
+	Router                    *AccountRouter
+	Runner                    TurnRunner
+	OnEvent                   func(Event)
+	MaxRateLimitRetries       int
+	MaxVerifyRetries          int
+	MaxTimeoutRetries         int
+	SkipVerifierForMicroTasks bool
+	StallCheckInterval        time.Duration
+	StuckThreshold            time.Duration
+	StallAlertCooldown        time.Duration
+	MaxStallAlerts            int
+	CooldownFallback          time.Duration
+	Now                       func() time.Time
 }
 
 // Scheduler orchestrates member wakeups, account-free failover, prompt synthesis,
@@ -559,6 +655,7 @@ func (s *Scheduler) RunMemberTurn(ctx context.Context, name string) error {
 	}
 	readOnly := member.Role == RoleVerifier || member.Role == RoleMonitor
 	replyChannel := defaultReplyChannel(member)
+	authorWorktreeDir := findAuthorWorktreeDir(roster, member, unread)
 
 	type pendingFailover struct {
 		fromProfile string
@@ -595,6 +692,10 @@ func (s *Scheduler) RunMemberTurn(ctx context.Context, name string) error {
 				"model":          currentModel,
 				"task_id":        "",
 			})
+			return err
+		}
+
+		if err := s.enforceBudgetGate(name, roster, readRes.Messages, lastProfile, currentModel); err != nil {
 			return err
 		}
 
@@ -650,14 +751,15 @@ func (s *Scheduler) RunMemberTurn(ctx context.Context, name string) error {
 		})
 
 		prompt := SynthesizeTurnPrompt(PromptInput{
-			Member:           &memberCopy,
-			Brief:            brief,
-			Unread:           unread,
-			RepoRoot:         roster.RepoPath,
-			PrevFailure:      prevFailure,
-			PrevVerifyOutput: prevVerifyOutput,
-			PrevLogTail:      prevLogTail,
-			PrevModel:        prevModel,
+			Member:            &memberCopy,
+			Brief:             brief,
+			Unread:            unread,
+			RepoRoot:          roster.RepoPath,
+			AuthorWorktreeDir: authorWorktreeDir,
+			PrevFailure:       prevFailure,
+			PrevVerifyOutput:  prevVerifyOutput,
+			PrevLogTail:       prevLogTail,
+			PrevModel:         prevModel,
 		})
 
 		req := TurnRequest{
@@ -702,6 +804,8 @@ func (s *Scheduler) RunMemberTurn(ctx context.Context, name string) error {
 				FailoverFrom:    failoverFrom,
 				FailoverReason:  failoverReason,
 				TokensUsed:      res.TokensUsed,
+				CachedTokens:    res.CachedTokens,
+				SessionID:       res.SessionID,
 				DurationSeconds: res.DurationSeconds,
 			}
 
@@ -724,6 +828,7 @@ func (s *Scheduler) RunMemberTurn(ctx context.Context, name string) error {
 				Text:      replyText,
 				Kind:      KindPost,
 				Execution: execMeta,
+				Handoff:   res.Handoff,
 				Artifacts: artifacts,
 			})
 			histSeq := boardHead
@@ -774,7 +879,7 @@ func (s *Scheduler) RunMemberTurn(ctx context.Context, name string) error {
 			Outcome: kind,
 			At:      now,
 		})
-		if profile != "" && !slices.Contains(attemptExcluded, profile) {
+		if kind != FailureScopeViolation && profile != "" && !slices.Contains(attemptExcluded, profile) {
 			attemptExcluded = append(attemptExcluded, profile)
 		}
 
@@ -834,6 +939,17 @@ func (s *Scheduler) RunMemberTurn(ctx context.Context, name string) error {
 				continue
 			}
 
+		case FailureScopeViolation:
+			if verifyRetries < s.cfg.MaxVerifyRetries {
+				verifyRetries++
+				prevModel = currentModel
+				prevFailure = mf
+				prevVerifyOutput = res.VerifyOutput
+				prevLogTail = res.LogTail
+				// Do NOT escalate model tier on scope violation.
+				continue
+			}
+
 		case "timeout", "empty_diff":
 			if timeoutRetries < s.cfg.MaxTimeoutRetries {
 				timeoutRetries++
@@ -869,6 +985,72 @@ func (s *Scheduler) RunMemberTurn(ctx context.Context, name string) error {
 		}
 		return fmt.Errorf("member %s turn failed (%s): %s", name, kind, msg)
 	}
+}
+
+func (s *Scheduler) enforceBudgetGate(name string, roster *Roster, fallbackMsgs []BoardMessage, lastProfile, currentModel string) error {
+	if roster == nil || roster.Budget == nil {
+		return nil
+	}
+	budgetRoster := roster
+	if freshRoster, err := s.store.LoadRoster(); err == nil && freshRoster.Budget != nil {
+		budgetRoster = freshRoster
+	}
+	budgetMsgs := fallbackMsgs
+	if allRes, err := s.store.ReadMessages(ReadOptions{}); err == nil {
+		budgetMsgs = allRes.Messages
+	}
+	usage := ComputeBudgetUsage(budgetRoster, budgetMsgs)
+	breachKind, reason := CheckBudget(*budgetRoster.Budget, usage, name)
+	if breachKind == "" {
+		return nil
+	}
+
+	mf := &MemberFailure{
+		Kind:    FailureBudgetExceeded,
+		Message: reason,
+		At:      s.now(),
+	}
+	_ = s.store.UpdateMemberState(name, StateWaiting, lastProfile, "", mf)
+	s.emit(EventMemberState, map[string]any{
+		"swarm_id":       s.store.SwarmID(),
+		"name":           name,
+		"state":          string(StateWaiting),
+		"active_profile": lastProfile,
+		"model":          currentModel,
+		"task_id":        "",
+		"failure":        mf,
+	})
+	s.postSystemNotice(fmt.Sprintf("@coordinator [%s] %s stopped: %s", FailureBudgetExceeded, name, tailBytes(reason, 500)))
+	return errors.New(reason)
+}
+
+func findAuthorWorktreeDir(roster *Roster, member *Member, unread []BoardMessage) string {
+	if roster == nil || member == nil || member.Role != RoleVerifier {
+		return ""
+	}
+	for i := len(unread) - 1; i >= 0; i-- {
+		msg := unread[i]
+		if msg.Kind != KindPost {
+			continue
+		}
+		author, ok := roster.Members[msg.Agent]
+		if !ok || author == nil {
+			for k, m := range roster.Members {
+				if strings.EqualFold(k, msg.Agent) {
+					author = m
+					ok = m != nil
+					break
+				}
+			}
+		}
+		if !ok || author.Role == RoleVerifier {
+			continue
+		}
+		if strings.TrimSpace(author.WorktreePath) != "" {
+			return author.WorktreePath
+		}
+	}
+	return ""
 }
 
 func (s *Scheduler) postSystemNotice(text string) {
