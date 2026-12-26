@@ -4,11 +4,18 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Users from '@lucide/svelte/icons/users';
-	import type { SwarmMember, SwarmMemberCounts, SwarmPlan, SwarmRoster } from '$lib/types';
+	import type {
+		SwarmMember,
+		SwarmMemberCounts,
+		SwarmMetrics,
+		SwarmPlan,
+		SwarmRoster
+	} from '$lib/types';
 
 	type Props = {
 		roster: SwarmRoster | null;
 		plan: SwarmPlan | null;
+		metrics?: SwarmMetrics | null;
 		counts: SwarmMemberCounts;
 		activeProfiles: string[];
 		failoverCount: number;
@@ -21,6 +28,7 @@
 	let {
 		roster,
 		plan,
+		metrics = null,
 		counts,
 		activeProfiles,
 		failoverCount,
@@ -64,6 +72,15 @@
 			confirmingDelete = false;
 			forceDelete = false;
 		}
+	}
+
+	function formatRate(rate: number | null | undefined): string {
+		if (rate === null || rate === undefined || Number.isNaN(rate)) return '—';
+		return `${Math.round(rate * 100)}%`;
+	}
+
+	function formatInt(value: number): string {
+		return value.toLocaleString('en-US');
 	}
 </script>
 
@@ -135,6 +152,103 @@
 			</div>
 		</div>
 	</div>
+
+	{#if metrics}
+		<section
+			data-testid="swarm-metrics-section"
+			class="rounded-lg border border-border bg-card p-4 space-y-3"
+		>
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<h3 class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+					Efficiency Metrics
+				</h3>
+				<div class="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-muted-foreground">
+					<span>
+						Tokens <span class="text-foreground">{formatInt(metrics.total_tokens)}</span>
+						({formatInt(metrics.cached_tokens)} cached)
+					</span>
+					<span>
+						Used/Wasted <span class="text-foreground">{formatInt(metrics.used_tokens)}</span> /
+						<span class="text-foreground">{formatInt(metrics.wasted_tokens)}</span>
+					</span>
+					<span>
+						Diff <span class="text-status-done">+{formatInt(metrics.total_additions)}</span> /
+						<span class="text-status-blocked">-{formatInt(metrics.total_deletions)}</span>
+					</span>
+				</div>
+			</div>
+
+			<div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+				<div class="rounded-md border border-border bg-canvas p-2 space-y-1">
+					<div class="text-xs text-muted-foreground">First-pass</div>
+					<div class="text-sm font-semibold font-mono tabular-nums text-foreground">
+						{formatRate(metrics.first_pass_rate)}
+					</div>
+				</div>
+				<div class="rounded-md border border-border bg-canvas p-2 space-y-1">
+					<div class="text-xs text-muted-foreground">Self-heal</div>
+					<div class="text-sm font-semibold font-mono tabular-nums text-foreground">
+						{formatRate(metrics.self_heal_rate)}
+					</div>
+				</div>
+				<div class="rounded-md border border-border bg-canvas p-2 space-y-1">
+					<div class="text-xs text-muted-foreground">Cache hit</div>
+					<div class="text-sm font-semibold font-mono tabular-nums text-foreground">
+						{formatRate(metrics.cache_hit_rate)}
+					</div>
+				</div>
+				<div class="rounded-md border border-border bg-canvas p-2 space-y-1">
+					<div class="text-xs text-muted-foreground">Value retention</div>
+					<div class="text-sm font-semibold font-mono tabular-nums text-foreground">
+						{formatRate(metrics.value_retention_rate)}
+					</div>
+				</div>
+			</div>
+
+			{#if metrics.members.length > 0}
+				<div class="overflow-x-auto border-t border-border pt-2">
+					<table class="w-full text-left text-xs">
+						<thead>
+							<tr class="border-b border-border text-muted-foreground">
+								<th class="py-1 pr-3 font-medium">Member</th>
+								<th class="py-1 pr-3 font-medium">Profile / Model</th>
+								<th class="py-1 pr-3 font-medium text-right">Turns ok/fail</th>
+								<th class="py-1 pr-3 font-medium text-right">Failovers</th>
+								<th class="py-1 pr-3 font-medium text-right">Tokens</th>
+								<th class="py-1 pr-3 font-medium text-right">Cache%</th>
+								<th class="py-1 font-medium text-right">First-pass</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each metrics.members as m (m.name)}
+								<tr class="border-b border-border last:border-b-0">
+									<td class="py-1 pr-3 font-mono text-foreground">{m.name}</td>
+									<td class="py-1 pr-3 font-mono text-muted-foreground">
+										{[m.profile, m.model].filter(Boolean).join(' · ') || '—'}
+									</td>
+									<td class="py-1 pr-3 font-mono tabular-nums text-right text-foreground">
+										{m.completed_turns}/{m.failed_turns}
+									</td>
+									<td class="py-1 pr-3 font-mono tabular-nums text-right text-foreground">
+										{m.failovers}
+									</td>
+									<td class="py-1 pr-3 font-mono tabular-nums text-right text-foreground">
+										{formatInt(m.tokens_used)}
+									</td>
+									<td class="py-1 pr-3 font-mono tabular-nums text-right text-foreground">
+										{formatRate(m.cache_hit_rate)}
+									</td>
+									<td class="py-1 font-mono tabular-nums text-right text-foreground">
+										{formatRate(m.first_pass_rate)}
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+		</section>
+	{/if}
 
 	{#if plan}
 		<section class="rounded-lg border border-border bg-card p-4 space-y-3">

@@ -476,3 +476,132 @@ func TestSwarmSSEBridgeFromScheduler(t *testing.T) {
 		}
 	}
 }
+
+func TestSwarmMetricsEndpoint(t *testing.T) {
+	repo := t.TempDir()
+	srv, _, cleanup := newTestSwarmServer(t)
+	defer cleanup()
+
+	roster, err := swarm.Create(swarm.CreateSwarmOptions{
+		Title:    "Metrics Test",
+		RepoPath: repo,
+	})
+	if err != nil {
+		t.Fatalf("swarm.Create: %v", err)
+	}
+	store, err := swarm.Open(repo, roster.ID)
+	if err != nil {
+		t.Fatalf("swarm.Open: %v", err)
+	}
+
+	if _, _, err := store.AddMember(swarm.AddMemberOptions{Name: "worker-a", Brief: "Task A"}); err != nil {
+		t.Fatalf("AddMember worker-a: %v", err)
+	}
+	if _, _, err := store.AddMember(swarm.AddMemberOptions{Name: "worker-b", Brief: "Task B"}); err != nil {
+		t.Fatalf("AddMember worker-b: %v", err)
+	}
+
+	loaded, err := store.LoadRoster()
+	if err != nil {
+		t.Fatalf("LoadRoster: %v", err)
+	}
+	loaded.Members["worker-a"].AccountHistory = []swarm.AccountHistoryEntry{
+		{Profile: "prof-1", Outcome: "completed"},
+	}
+	loaded.Members["worker-b"].AccountHistory = []swarm.AccountHistoryEntry{
+		{Profile: "prof-1", Outcome: "failed"},
+		{Profile: "prof-2", Outcome: "completed"},
+	}
+	if err := store.SaveRoster(loaded); err != nil {
+		t.Fatalf("SaveRoster: %v", err)
+	}
+
+	if _, _, err := store.PostMessage(swarm.PostMessageOptions{
+		Agent: "worker-a",
+		Kind:  swarm.KindPost,
+		Text:  "done A",
+		Execution: &swarm.ExecutionMeta{
+			TokensUsed:   1000,
+			CachedTokens: 400,
+		},
+		Artifacts: []swarm.ArtifactRef{
+			{Type: "diff_ref", Additions: 30, Deletions: 5},
+		},
+	}); err != nil {
+		t.Fatalf("PostMessage worker-a: %v", err)
+	}
+	if _, _, err := store.PostMessage(swarm.PostMessageOptions{
+		Agent: "worker-b",
+		Kind:  swarm.KindPost,
+		Text:  "done B",
+		Execution: &swarm.ExecutionMeta{
+			TokensUsed:   2000,
+			CachedTokens: 500,
+		},
+		Artifacts: []swarm.ArtifactRef{
+			{Type: "diff_ref", Additions: 25, Deletions: 7},
+		},
+	}); err != nil {
+		t.Fatalf("PostMessage worker-b: %v", err)
+	}
+
+	qRepo := url.QueryEscape(repo)
+	for _, prefix := range []string{"/api/v1", "/api"} {
+		t.Run("ok_"+prefix, func(t *testing.T) {
+			rr := doSwarmReq(t, srv, http.MethodGet, prefix+"/swarms/"+roster.ID+"/metrics?repo="+qRepo, nil)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("GET %s/swarms/%s/metrics status = %d, want 200: %s", prefix, roster.ID, rr.Code, rr.Body.String())
+			}
+			env, _ := decodeAPIEnvelope(t, rr)
+			raw, err := json.Marshal(env.Data)
+			if err != nil {
+				t.Fatalf("marshal env.Data: %v", err)
+			}
+			var got swarm.SwarmMetrics
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatalf("unmarshal SwarmMetrics: %v", err)
+			}
+
+			if got.SwarmID != roster.ID {
+				t.Fatalf("swarm_id = %q, want %q", got.SwarmID, roster.ID)
+			}
+			if got.TotalTurns != 3 {
+				t.Fatalf("total_turns = %d, want 3", got.TotalTurns)
+			}
+			if got.TotalTokens != 3000 {
+				t.Fatalf("total_tokens = %d, want 3000", got.TotalTokens)
+			}
+			if got.CachedTokens != 900 {
+				t.Fatalf("cached_tokens = %d, want 900", got.CachedTokens)
+			}
+			if got.FirstPassRate == nil || *got.FirstPassRate != 0.5 {
+				t.Fatalf("first_pass_rate = %v, want 0.5", got.FirstPassRate)
+			}
+			if got.SelfHealRate == nil || *got.SelfHealRate != 1.0 {
+				t.Fatalf("self_heal_rate = %v, want 1.0", got.SelfHealRate)
+			}
+			if got.CacheHitRate == nil || *got.CacheHitRate != 0.3 {
+				t.Fatalf("cache_hit_rate = %v, want 0.3", got.CacheHitRate)
+			}
+			if got.ValueRetentionRate == nil || *got.ValueRetentionRate != 1.0 {
+				t.Fatalf("value_retention_rate = %v, want 1.0", got.ValueRetentionRate)
+			}
+			if got.TotalAdditions != 55 {
+				t.Fatalf("total_additions = %d, want 55", got.TotalAdditions)
+			}
+			if got.TotalDeletions != 12 {
+				t.Fatalf("total_deletions = %d, want 12", got.TotalDeletions)
+			}
+			if len(got.Members) != 2 || got.Members[0].Name != "worker-a" || got.Members[1].Name != "worker-b" {
+				t.Fatalf("unexpected members: %+v", got.Members)
+			}
+		})
+
+		t.Run("not_found_"+prefix, func(t *testing.T) {
+			rr := doSwarmReq(t, srv, http.MethodGet, prefix+"/swarms/does-not-exist/metrics?repo="+qRepo, nil)
+			if rr.Code != http.StatusNotFound {
+				t.Fatalf("GET unknown swarm status = %d, want 404: %s", rr.Code, rr.Body.String())
+			}
+		})
+	}
+}

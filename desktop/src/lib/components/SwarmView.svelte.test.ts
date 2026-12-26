@@ -6,6 +6,7 @@ import { SwarmState } from '$lib/state/swarm.svelte';
 import type {
 	SwarmApplyResult,
 	SwarmDetailResponse,
+	SwarmMetrics,
 	SwarmSummary
 } from '$lib/types';
 
@@ -14,6 +15,44 @@ function jsonResponse(body: unknown, status = 200): Response {
 		status,
 		headers: { 'Content-Type': 'application/json' }
 	});
+}
+
+function makeMetrics(overrides: Partial<SwarmMetrics> = {}): SwarmMetrics {
+	return {
+		swarm_id: 'swarm-ui',
+		total_turns: 2,
+		completed_turns: 1,
+		failed_turns: 1,
+		failover_count: 1,
+		total_tokens: 1500,
+		cached_tokens: 600,
+		used_tokens: 1500,
+		wasted_tokens: 0,
+		total_additions: 42,
+		total_deletions: 7,
+		first_pass_rate: 0.5,
+		self_heal_rate: 1.0,
+		cache_hit_rate: 0.4,
+		value_retention_rate: null,
+		members: [
+			{
+				name: 'worker-ui',
+				profile: 'dev-b',
+				model: 'gemini-2.5-pro',
+				turns: 2,
+				completed_turns: 1,
+				failed_turns: 1,
+				failovers: 1,
+				tokens_used: 1500,
+				cached_tokens: 600,
+				additions: 42,
+				deletions: 7,
+				first_pass_rate: 0.0,
+				cache_hit_rate: 0.4
+			}
+		],
+		...overrides
+	};
 }
 
 function makeSummary(overrides: Partial<SwarmSummary> = {}): SwarmSummary {
@@ -206,6 +245,9 @@ describe('SwarmView', () => {
 				expect(body.repo_path).toBe('/repo/empty');
 				return jsonResponse({ id: 'swarm-ui', dir: '/repo/empty/.multigravity/swarms/swarm-ui', status: 'active', roster: makeDetail().roster }, 201);
 			}
+			if (url.includes('/api/v1/swarms/swarm-ui/metrics')) {
+				return jsonResponse({ error: 'not found' }, 404);
+			}
 			if (url.includes('/api/v1/swarms/swarm-ui')) {
 				return jsonResponse(makeDetail());
 			}
@@ -291,6 +333,9 @@ describe('SwarmView', () => {
 					201
 				);
 			}
+			if (url.includes('/api/v1/swarms/swarm-ui/metrics')) {
+				return jsonResponse(makeMetrics());
+			}
 			if (url.includes('/api/v1/swarms/swarm-ui')) {
 				if (url.includes('etag=etag-1')) {
 					return jsonResponse({
@@ -335,6 +380,18 @@ describe('SwarmView', () => {
 		});
 		expect(screen.getByText('Phase 4 Frontend')).toBeInTheDocument();
 		expect(screen.getByText('Build Overview and Board tabs')).toBeInTheDocument();
+
+		// Overview renders efficiency metrics section
+		const metricsSection = await screen.findByTestId('swarm-metrics-section');
+		expect(within(metricsSection).getByText('50%')).toBeInTheDocument();
+		expect(within(metricsSection).getByText('100%')).toBeInTheDocument();
+		expect(within(metricsSection).getAllByText('40%').length).toBeGreaterThanOrEqual(1);
+		expect(within(metricsSection).getByText('—')).toBeInTheDocument();
+		expect(within(metricsSection).getAllByText('1,500').length).toBeGreaterThanOrEqual(1);
+		expect(within(metricsSection).getByText('+42')).toBeInTheDocument();
+		expect(within(metricsSection).getByText('-7')).toBeInTheDocument();
+		expect(within(metricsSection).getByText('dev-b · gemini-2.5-pro')).toBeInTheDocument();
+		expect(within(metricsSection).getByText('1/1')).toBeInTheDocument();
 
 		// Switch to Board tab
 		await fireEvent.click(screen.getByRole('tab', { name: /Board/ }));
@@ -418,5 +475,34 @@ describe('SwarmView', () => {
 			expect.stringMatching(/since=/),
 			expect.anything()
 		);
+	});
+
+	it('falls back gracefully when /metrics returns 404', async () => {
+		const fleet = new FleetState();
+		fleet.extraProjects = ['/repo/demo'];
+		const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.includes('/api/v1/swarms/swarm-ui/metrics')) {
+				return jsonResponse({ error: 'not found' }, 404);
+			}
+			if (url.includes('/api/v1/swarms/swarm-ui')) {
+				return jsonResponse(makeDetail());
+			}
+			if (url.includes('/api/v1/swarms?')) {
+				return jsonResponse([makeSummary()]);
+			}
+			return jsonResponse({ error: 'unexpected ' + url }, 404);
+		});
+		vi.stubGlobal('fetch', fetchMock);
+
+		render(SwarmView, {
+			context: new Map([[FLEET_KEY, fleet]])
+		});
+
+		await waitFor(() => {
+			expect(screen.getByText('Ship Swarm View')).toBeInTheDocument();
+		});
+		expect(screen.queryByTestId('swarm-metrics-section')).not.toBeInTheDocument();
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 	});
 });
