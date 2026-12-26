@@ -221,3 +221,35 @@ func TestAccountRouter_WeightForModel(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountRouter_RecommendModel_SpendStrong(t *testing.T) {
+	now := time.Date(2026, 12, 25, 22, 0, 0, 0, time.UTC)
+	sel := newFakeProfileSelector("dev-a")
+	router := NewAccountRouter(sel)
+
+	// Unconfigured router leaves model unchanged.
+	dec := router.RecommendModel("dev-a", "gemini-3.8-flash-low", now)
+	if dec.Promoted || dec.SelectedModel != "gemini-3.8-flash-low" {
+		t.Fatalf("expected unpromoted when unset, got %+v", dec)
+	}
+
+	cfg := quota.DefaultSpendStrongConfig()
+	router.SpendStrong = &cfg
+	router.QuotaBucketProvider = func(profile string) map[string]quota.QuotaBucket {
+		return map[string]quota.QuotaBucket{
+			"gemini-5h": {
+				RemainingFraction: 0.75,
+				ResetTime:         now.Add(45 * time.Minute).Format(time.RFC3339),
+			},
+			"gemini-weekly": {
+				RemainingFraction: 0.60,
+				ResetTime:         now.Add(72 * time.Hour).Format(time.RFC3339),
+			},
+		}
+	}
+
+	dec = router.RecommendModel("dev-a", "gemini-3.8-flash-low", now)
+	if !dec.Promoted || dec.SelectedModel == "gemini-3.8-flash-low" {
+		t.Fatalf("expected spend_strong promotion, got %+v", dec)
+	}
+}

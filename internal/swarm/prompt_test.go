@@ -287,3 +287,56 @@ func TestSynthesizeTurnPrompt_AuthorWorktreeDiffInjectedAndBounded(t *testing.T)
 		t.Fatalf("expected author diff details in prompt:\n%s", prompt)
 	}
 }
+
+func TestSynthesizeTurnPrompt_InjectsHighConfidenceKnowledgeCard(t *testing.T) {
+	repoDir := t.TempDir()
+	kDir := filepath.Join(repoDir, ".agent", "knowledge")
+	if err := os.MkdirAll(kDir, 0o755); err != nil {
+		t.Fatalf("mkdir knowledge: %v", err)
+	}
+	card := `---
+id: "k-007"
+title: "Preserve UTF-8 rune boundaries"
+severity: "high"
+affected_components:
+  - "internal/swarm/prompt.go"
+tags:
+  - "utf8"
+symptoms:
+  - "invalid rune"
+---
+
+## Approved Solution
+Always use headBytes or TruncateHeadTail for byte slicing.
+
+## What NEVER to Do
+Never slice Go strings directly at raw byte offsets.
+`
+	if err := os.WriteFile(filepath.Join(kDir, "k-007-utf8.md"), []byte(card), 0o644); err != nil {
+		t.Fatalf("write card: %v", err)
+	}
+
+	prompt := SynthesizeTurnPrompt(PromptInput{
+		Member: &Member{
+			Name:  "worker",
+			Role:  RoleWorker,
+			Paths: []string{"internal/swarm/prompt.go"},
+		},
+		Brief: &BoardMessage{
+			Seq:   1,
+			Agent: "coordinator",
+			Text:  "@worker Update truncation helper",
+		},
+		RepoRoot: repoDir,
+	})
+
+	if !strings.Contains(prompt, "[PROJECT KNOWLEDGE]") {
+		t.Fatalf("expected [PROJECT KNOWLEDGE] section in prompt:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "k-007") || !strings.Contains(prompt, "TruncateHeadTail") {
+		t.Fatalf("expected k-007 guidance in prompt:\n%s", prompt)
+	}
+	if len(prompt) > MaxPromptBytes {
+		t.Fatalf("prompt exceeded MaxPromptBytes: %d > %d", len(prompt), MaxPromptBytes)
+	}
+}

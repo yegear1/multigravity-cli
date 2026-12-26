@@ -71,9 +71,26 @@ func WeightForModel(model string) quota.RouteWeight {
 // AccountRouter elects isolated profiles for swarm member turns with per-bucket
 // round-robin cursors and cooldown-aware failover.
 type AccountRouter struct {
-	mu       sync.Mutex
-	selector ProfileSelector
-	cursors  map[string]int
+	mu                  sync.Mutex
+	selector            ProfileSelector
+	cursors             map[string]int
+	SpendStrong         *quota.SpendStrongConfig
+	QuotaBucketProvider func(profile string) map[string]quota.QuotaBucket
+}
+
+// RecommendModel returns an optional spend_strong model promotion decision for
+// profile when SpendStrong and QuotaBucketProvider are configured. When unset,
+// the original model is returned unpromoted.
+func (r *AccountRouter) RecommendModel(profile, model string, now time.Time) quota.SpendStrongDecision {
+	if r == nil || r.SpendStrong == nil || r.QuotaBucketProvider == nil {
+		return quota.SpendStrongDecision{
+			Promoted:      false,
+			OriginalModel: model,
+			SelectedModel: model,
+		}
+	}
+	buckets := r.QuotaBucketProvider(strings.TrimSpace(profile))
+	return quota.ShouldPromoteSpendStrong(model, buckets, *r.SpendStrong, now)
 }
 
 // NewAccountRouter creates an AccountRouter using selector (or QuotaProfileSelector if nil).

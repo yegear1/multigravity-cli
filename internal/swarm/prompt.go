@@ -108,6 +108,23 @@ func SynthesizeTurnPrompt(in PromptInput) string {
 		remaining -= len(gitSec)
 	}
 
+	// Best-effort high-confidence project knowledge cards (.agent/knowledge/*.md).
+	var knowledgeSec string
+	if in.RepoRoot != "" && in.Member != nil && remaining > 64 {
+		briefText := ""
+		if in.Brief != nil {
+			briefText = in.Brief.Text
+		}
+		if matches := SelectHighConfidenceCards(in.RepoRoot, in.Member.Paths, in.Member.Read, briefText); len(matches) > 0 {
+			knowledgeBudget := min(remaining/3, 2048)
+			if knowledgeBudget < 128 && remaining >= 128 {
+				knowledgeBudget = 128
+			}
+			knowledgeSec = RenderKnowledgeSection(matches, knowledgeBudget)
+			remaining -= len(knowledgeSec)
+		}
+	}
+
 	// Best-effort author worktree diff when waking a verifier.
 	var authorDiffSec string
 	if strings.TrimSpace(in.AuthorWorktreeDir) != "" && remaining > 64 {
@@ -135,6 +152,9 @@ func SynthesizeTurnPrompt(in PromptInput) string {
 
 	var out strings.Builder
 	out.WriteString(core.String())
+	if knowledgeSec != "" {
+		out.WriteString(knowledgeSec)
+	}
 	if unreadSec != "" {
 		out.WriteString(unreadSec)
 	}
