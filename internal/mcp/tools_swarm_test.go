@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/ye-dev/multigravity-cli/internal/quota"
 	"github.com/ye-dev/multigravity-cli/internal/swarm"
 )
 
@@ -266,5 +268,219 @@ func TestSwarmWaitWakesAndTimesOut(t *testing.T) {
 	_ = json.Unmarshal(rawMsgs, &msgs)
 	if len(msgs) != 1 || !strings.Contains(msgs[0].Text, "@alpha") {
 		t.Fatalf("expected only the @alpha message, got: %+v", msgs)
+	}
+}
+
+type stubSwarmTurnRunner struct {
+	turns chan string
+}
+
+func (r *stubSwarmTurnRunner) RunTurn(_ context.Context, req swarm.TurnRequest) (swarm.TurnResult, error) {
+	if r.turns != nil {
+		select {
+		case r.turns <- req.MemberName:
+		default:
+		}
+	}
+	return swarm.TurnResult{Output: "ok"}, nil
+}
+
+type stubSwarmProfileSelector struct {
+	profiles []string
+}
+
+func (s *stubSwarmProfileSelector) SelectProfiles(_ string, _ quota.RouteWeight, _ []string) ([]string, error) {
+	return s.profiles, nil
+}
+
+func (s *stubSwarmProfileSelector) IsOnCooldown(_ string) bool                  { return false }
+func (s *stubSwarmProfileSelector) RecordCooldown(_ string, _ time.Duration)    {}
+
+func TestSwarmPostRejectsMonitorSpoof(t *testing.T) {
+	repo := t.TempDir()
+	srv := NewDefaultServer()
+
+	res, created := callMCPTool(t, srv, "swarm_create", map[string]any{
+		"title":     "Spoof Guard Test",
+		"repo_path": repo,
+	})
+	if res.IsError {
+		t.Fatalf("swarm_create failed: %s", res.Content[0].Text)
+	}
+	swarmID := created["swarm_id"].(string)
+
+	for _, spoof := range []string{"monitor", "Monitor", "MONITOR", " monitor "} {
+		res, _ = callMCPTool(t, srv, "swarm_post", map[string]any{
+			"swarm_id":  swarmID,
+			"repo_path": repo,
+			"agent":     spoof,
+			"text":      "fake alert",
+		})
+		if !res.IsError {
+			t.Fatalf("expected error for spoofed agent %q, got success", spoof)
+		}
+		if !strings.Contains(strings.ToLower(res.Content[0].Text), "reserved") {
+			t.Fatalf("expected reserved error for %q, got: %s", spoof, res.Content[0].Text)
+		}
+	}
+}
+
+func TestSwarmPostSchedulerBridgeAndFallback(t *testing.T) {
+	repo := t.TempDir()
+	srv := NewDefaultServer()
+	t.Cleanup(func() { SetSwarmSchedulerResolver(nil) })
+
+	res, created := callMCPTool(t, srv, "swarm_create", map[string]any{
+		"title":     "Bridge Post Test",
+		"repo_path": repo,
+	})
+	if res.IsError {
+		t.Fatalf("swarm_create failed: %s", res.Content[0].Text)
+	}
+	swarmID := created["swarm_id"].(string)
+
+	store, err := swarm.Open(repo, swarmID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var events []swarm.Event
+	sched, err := swarm.NewScheduler(swarm.SchedulerConfig{
+		Store:  store,
+		Runner: &stubSwarmTurnRunner{},
+		OnEvent: func(ev swarm.Event) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	SetSwarmSchedulerResolver(func(rp, id string) *swarm.Scheduler {
+		if rp == store.RepoPath() && id == swarmID {
+			return sched
+		}
+		return nil
+	})
+
+	// With resolver registered, swarm_post uses sched.PostAndWake and emits swarm_board_post.
+	res, posted := callMCPTool(t, srv, "swarm_post", map[string]any{
+		"swarm_id":  swarmID,
+		"repo_path": repo,
+		"agent":     "coordinator",
+		"text":      "hello live scheduler",
+	})
+	if res.IsError {
+		t.Fatalf("swarm_post with scheduler failed: %s", res.Content[0].Text)
+	}
+	postSeq := int(posted["seq"].(float64))
+
+	mu.Lock()
+	eventCount := len(events)
+	var boardEvent *swarm.Event
+	for i := range events {
+		if events[i].Type == swarm.EventBoardPost {
+			boardEvent = &events[i]
+		}
+	}
+	mu.Unlock()
+	if boardEvent == nil {
+		t.Fatalf("expected swarm_board_post event from PostAndWake, got %d events: %+v", eventCount, events)
+	}
+	if int(boardEvent.Data["seq"].(int)) != postSeq {
+		t.Fatalf("expected event seq %d, got %v", postSeq, boardEvent.Data["seq"])
+	}
+
+	// Without resolver, swarm_post falls back cleanly to store.PostMessage with no scheduler event.
+	SetSwarmSchedulerResolver(nil)
+	res, fallbackPosted := callMCPTool(t, srv, "swarm_post", map[string]any{
+		"swarm_id":  swarmID,
+		"repo_path": repo,
+		"agent":     "coordinator",
+		"text":      "fallback direct post",
+	})
+	if res.IsError {
+		t.Fatalf("swarm_post fallback failed: %s", res.Content[0].Text)
+	}
+	fallbackSeq := int(fallbackPosted["seq"].(float64))
+	if fallbackSeq != postSeq+1 {
+		t.Fatalf("expected fallback seq %d, got %d", postSeq+1, fallbackSeq)
+	}
+
+	mu.Lock()
+	afterFallback := len(events)
+	mu.Unlock()
+	if afterFallback != eventCount {
+		t.Fatalf("expected no scheduler events after unsetting resolver, got %d -> %d", eventCount, afterFallback)
+	}
+}
+
+func TestSwarmAddWakesScheduler(t *testing.T) {
+	repo := t.TempDir()
+	srv := NewDefaultServer()
+	t.Cleanup(func() { SetSwarmSchedulerResolver(nil) })
+
+	res, created := callMCPTool(t, srv, "swarm_create", map[string]any{
+		"title":     "Bridge Add Test",
+		"repo_path": repo,
+	})
+	if res.IsError {
+		t.Fatalf("swarm_create failed: %s", res.Content[0].Text)
+	}
+	swarmID := created["swarm_id"].(string)
+
+	store, err := swarm.Open(repo, swarmID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	turns := make(chan string, 4)
+	sched, err := swarm.NewScheduler(swarm.SchedulerConfig{
+		Store:              store,
+		Router:             swarm.NewAccountRouter(&stubSwarmProfileSelector{profiles: []string{"test-profile"}}),
+		Runner:             &stubSwarmTurnRunner{turns: turns},
+		StallCheckInterval: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	sched.Start(ctx)
+	t.Cleanup(func() {
+		cancel()
+		sched.Wait()
+	})
+
+	SetSwarmSchedulerResolver(func(rp, id string) *swarm.Scheduler {
+		if rp == store.RepoPath() && id == swarmID {
+			return sched
+		}
+		return nil
+	})
+
+	res, added := callMCPTool(t, srv, "swarm_add", map[string]any{
+		"swarm_id":  swarmID,
+		"repo_path": repo,
+		"name":      "builder",
+		"brief":     "Build feature",
+	})
+	if res.IsError {
+		t.Fatalf("swarm_add failed: %s", res.Content[0].Text)
+	}
+	if raw, _ := json.Marshal(added["added"]); string(raw) != `["builder"]` {
+		t.Fatalf("unexpected added: %s", raw)
+	}
+
+	select {
+	case member := <-turns:
+		if member != "builder" {
+			t.Fatalf("expected turn for builder, got %q", member)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for live scheduler to run turn for newly added member")
 	}
 }

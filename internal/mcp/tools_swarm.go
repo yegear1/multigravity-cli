@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ye-dev/multigravity-cli/internal/dispatch"
@@ -21,6 +22,31 @@ const (
 	swarmWaitPollInterval   = 200 * time.Millisecond
 	swarmStuckThreshold     = 10 * time.Minute
 )
+
+// SwarmSchedulerResolver returns the live *swarm.Scheduler for a swarm, or nil when none is attached.
+type SwarmSchedulerResolver func(repoPath, swarmID string) *swarm.Scheduler
+
+var (
+	swarmSchedulerResolverMu sync.RWMutex
+	swarmSchedulerResolverFn SwarmSchedulerResolver
+)
+
+// SetSwarmSchedulerResolver registers a hook used by swarm_add and swarm_post to bridge to a live scheduler.
+func SetSwarmSchedulerResolver(fn SwarmSchedulerResolver) {
+	swarmSchedulerResolverMu.Lock()
+	defer swarmSchedulerResolverMu.Unlock()
+	swarmSchedulerResolverFn = fn
+}
+
+func resolveSwarmScheduler(repoPath, swarmID string) *swarm.Scheduler {
+	swarmSchedulerResolverMu.RLock()
+	fn := swarmSchedulerResolverFn
+	swarmSchedulerResolverMu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(repoPath, swarmID)
+}
 
 func openMCPSwarmStore(repoPath, swarmID string) (*swarm.Store, error) {
 	repo := strings.TrimSpace(repoPath)
@@ -287,6 +313,7 @@ func registerSwarmTools(s *Server) {
 
 		names, briefs := expandMCPSwarmMembers(params.Name, params.Brief, intOr(params.N, 1), params.Tasks)
 		added := make([]string, 0, len(names))
+		toWake := make([]string, 0, len(names))
 		briefSeqs := make([]int, 0, len(names))
 
 		for i, name := range names {
@@ -307,7 +334,16 @@ func registerSwarmTools(s *Server) {
 				return nil, aErr
 			}
 			added = append(added, member.Name)
+			if member.Role != swarm.RoleCoordinator && !strings.EqualFold(member.Name, "coordinator") {
+				toWake = append(toWake, member.Name)
+			}
 			briefSeqs = append(briefSeqs, msg.Seq)
+		}
+
+		if len(toWake) > 0 {
+			if sched := resolveSwarmScheduler(store.RepoPath(), store.SwarmID()); sched != nil {
+				sched.Enqueue(toWake...)
+			}
 		}
 
 		return toJSONText(map[string]any{
@@ -328,16 +364,28 @@ func registerSwarmTools(s *Server) {
 		if err != nil {
 			return nil, err
 		}
-		agent := params.Agent
+		agent := strings.TrimSpace(params.Agent)
 		if agent == "" {
 			agent = "coordinator"
 		}
-		msg, woken, err := store.PostMessage(swarm.PostMessageOptions{
+		if strings.EqualFold(agent, "monitor") {
+			return nil, fmt.Errorf("agent %q is reserved for system monitor notices", agent)
+		}
+		opts := swarm.PostMessageOptions{
 			Agent:   agent,
 			Channel: params.Channel,
 			Text:    params.Text,
 			Kind:    swarm.KindPost,
-		})
+		}
+		var (
+			msg   *swarm.BoardMessage
+			woken []string
+		)
+		if sched := resolveSwarmScheduler(store.RepoPath(), store.SwarmID()); sched != nil {
+			msg, woken, err = sched.PostAndWake(opts)
+		} else {
+			msg, woken, err = store.PostMessage(opts)
+		}
 		if err != nil {
 			return nil, err
 		}
